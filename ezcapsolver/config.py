@@ -138,13 +138,14 @@ class ClientConfig:
         return replace(self, **changes)  # type: ignore[arg-type]
 
     def __repr__(self) -> str:
-        """Hide the client key so printing the config cannot leak it."""
+        """Hide the client key and the proxy so printing the config cannot leak them."""
         redacted = "***" if self.client_key else None
+        redacted_proxy = "***" if self.proxy else None
         return (
             f"ClientConfig(client_key={redacted!r}, "
             f"async_base_url={self.async_base_url!r}, sync_base_url={self.sync_base_url!r}, "
             f"timeout={self.timeout!r}, sync_timeout={self.sync_timeout!r}, "
-            f"polling={self.polling!r}, app_id={self.app_id!r}, proxy={self.proxy!r}, "
+            f"polling={self.polling!r}, app_id={self.app_id!r}, proxy={redacted_proxy!r}, "
             f"user_agent={self.user_agent!r})"
         )
 

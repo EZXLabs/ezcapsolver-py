@@ -76,7 +76,8 @@ class EzCapSolverClient(SolveShortcuts):
             proxy: Proxy the SDK uses to reach the EzCaptchaSolver API.
             user_agent: Override the default User-Agent.
             http_client: Your own httpx client, for connection-pool reuse or to
-                point at a private gateway. Closing it stays your job.
+                point at a private gateway. Closing it stays your job. Redirects
+                are never followed through it, whatever it is configured to do.
         """
         super().__init__(
             client_key,
@@ -350,6 +351,10 @@ class EzCapSolverClient(SolveShortcuts):
                 json=payload,
                 timeout=timeout,
                 headers=self._key_headers,
+                # Set per request so it holds for a caller's own client too:
+                # following a redirect would hand the client key, and on a 307
+                # or 308 the whole body, to whichever host it names.
+                follow_redirects=False,
             )
         except httpx.TimeoutException as exc:
             raise TransportError(f"request to {url} timed out", cause=exc) from exc

@@ -118,7 +118,7 @@ class ReCaptchaV2Task(Task[ReCaptchaSolution]):
     sa: str | None = wire(default=None)
     s: str | None = wire(default=None)
     website_title: str | None = wire(default=None)
-    proxy: str | None = wire(default=None)
+    proxy: str | None = wire(default=None, secret=True)
     extra: dict[str, Any] = extra()
 
 
@@ -175,7 +175,7 @@ class ReCaptchaV3Task(Task[ReCaptchaSolution]):
     page_action: str | None = wire(default=None)
     website_title: str | None = wire(default=None)
     check_field: str | None = wire(default=None)
-    proxy: str | None = wire(default=None)
+    proxy: str | None = wire(default=None, secret=True)
     extra: dict[str, Any] = extra()
 
 
@@ -252,7 +252,7 @@ class FunCaptchaTask(Task[FunCaptchaSolution]):
     website_key: str = wire()
     data: str | None = wire(default=None)
     api_js_subdomain: str | None = wire("funcaptchaApiJSSubdomain", default=None)
-    proxy: str | None = wire(default=None)
+    proxy: str | None = wire(default=None, secret=True)
     cn: bool = wire(default=False)
     extra: dict[str, Any] = extra()
 
@@ -310,7 +310,7 @@ class HCaptchaTask(Task[HCaptchaSolution]):
     website_url: str = wire("websiteURL")
     website_key: str = wire()
     lang: str = wire()
-    proxy: str | None = wire(default=None)
+    proxy: str | None = wire(default=None, secret=True)
     invisible: bool = wire()
     rq_data: str | None = wire("rqdata", default=None)
     extra: dict[str, Any] = extra()
@@ -472,7 +472,7 @@ class Cloudflare5sTask(Task[Cloudflare5sSolution]):
     solution_type: ClassVar[type[Model] | None] = Cloudflare5sSolution
 
     website_url: str = wire("websiteURL")
-    proxy: str = wire()
+    proxy: str = wire(secret=True)
     rq_data: dict[str, Any] | None = wire("rqData", default=None)
     extra: dict[str, Any] = extra()
 
@@ -494,7 +494,7 @@ class CloudflareTurnstileTask(Task[CloudflareTurnstileSolution]):
 
     website_url: str = wire("websiteURL")
     website_key: str = wire()
-    proxy: str | None = wire(default=None)
+    proxy: str | None = wire(default=None, secret=True)
     rq_data: dict[str, Any] | None = wire("rqData", default=None)
     extra: dict[str, Any] = extra()
 
@@ -627,7 +627,7 @@ class IncapsulaTask(Task[IncapsulaSolution]):
     page_url: str = wire()
     accept_language: str | None = wire(default=None)
     ua: str = wire()
-    proxy: str | None = wire(default=None)
+    proxy: str | None = wire(default=None, secret=True)
     pow: str | None = wire(default=None)
     extra: dict[str, Any] = extra()
 
@@ -671,7 +671,7 @@ class TlsForwardTask(Task[TlsForwardSolution]):
     mode: ClassVar[TaskMode] = TaskMode.SYNC
 
     tls_type: str = wire("tls_type")
-    proxy: str = wire()
+    proxy: str = wire(secret=True)
     method: TlsHttpMethod = wire(default=TlsHttpMethod.GET)
     url: str = wire()
     headers: dict[str, Any] | None = wire(default=None)

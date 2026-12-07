@@ -348,6 +348,10 @@ class AsyncEzCapSolverClient(AsyncWorkflows, AsyncSolveShortcuts):
                 json=payload,
                 timeout=timeout,
                 headers=self._key_headers,
+                # Set per request so it holds for a caller's own client too:
+                # following a redirect would hand the client key, and on a 307
+                # or 308 the whole body, to whichever host it names.
+                follow_redirects=False,
             )
         except httpx.TimeoutException as exc:
             raise TransportError(f"request to {url} timed out", cause=exc) from exc
