@@ -31,6 +31,7 @@ def wire(
     default: Any = MISSING,
     default_factory: Any = MISSING,
     omit_none: bool = True,
+    secret: bool = False,
 ) -> Any:
     """Declare a field together with its wire name.
 
@@ -41,16 +42,18 @@ def wire(
         default_factory: Factory for mutable defaults.
         omit_none: Whether to drop the field from the request when its value
             is ``None``.
+        secret: Whether the value is a credential, such as a proxy URL carrying
+            a username and password. A secret field is left out of ``repr()``.
 
     Returns:
         A dataclass field carrying the mapping metadata.
     """
     metadata = {_WIRE: name, _OMIT_NONE: omit_none}
     if default_factory is not MISSING:
-        return field(default_factory=default_factory, metadata=metadata)
+        return field(default_factory=default_factory, metadata=metadata, repr=not secret)
     if default is not MISSING:
-        return field(default=default, metadata=metadata)
-    return field(metadata=metadata)
+        return field(default=default, metadata=metadata, repr=not secret)
+    return field(metadata=metadata, repr=not secret)
 
 
 def extra() -> Any:

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
+import ezcapsolver.tasks
 from ezcapsolver import (
     AkamaiSBSDSolution,
     AkamaiWebSolution,
     AkamaiWebTask,
     Cloudflare5sSolution,
     Cloudflare5sTask,
+    CloudflareTurnstileTask,
     DataDomeSolution,
     DataDomeStep,
     DataDomeTask,
@@ -206,6 +210,40 @@ class TestTaskMetadata:
         assert task.solution_type is model
         raw = {"objects": [3], "angle": 137.5}
         assert model.from_dict(raw).extra == raw
+
+
+class TestTaskRepr:
+    def test_no_task_prints_its_proxy(self):
+        # Proxy URLs usually carry a username and password, and task objects are exactly what
+        # gets printed while debugging. Walking every task keeps a new one from forgetting.
+        with_proxy = {
+            model
+            for model in vars(ezcapsolver.tasks).values()
+            if isinstance(model, type)
+            and dataclasses.is_dataclass(model)
+            and any(field.name == "proxy" for field in dataclasses.fields(model))
+        }
+        assert {
+            ReCaptchaV2Task,
+            ReCaptchaV3Task,
+            FunCaptchaTask,
+            HCaptchaTask,
+            Cloudflare5sTask,
+            CloudflareTurnstileTask,
+            IncapsulaTask,
+            TlsForwardTask,
+        } <= with_proxy
+        for model in with_proxy:
+            proxy = next(field for field in dataclasses.fields(model) if field.name == "proxy")
+            assert proxy.repr is False, f"{model.__name__}.proxy shows up in repr()"
+
+    def test_printing_a_task_hides_the_proxy_but_still_sends_it(self):
+        proxy = "http://user:hunter2@proxy.example.com:8080"
+        task = ReCaptchaV2Task(website_url="u", website_key="k", proxy=proxy)
+        for rendered in (repr(task), str(task), f"{task}"):
+            assert "hunter2" not in rendered
+            assert "proxy.example.com" not in rendered
+        assert task.to_dict()["proxy"] == proxy
 
 
 class TestSolutionDecoding:

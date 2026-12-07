@@ -217,6 +217,12 @@ class TestConfig:
     def test_repr_never_leaks_the_key(self):
         assert "hunter2" not in repr(ClientConfig(client_key="hunter2"))
 
+    def test_repr_never_leaks_the_proxy(self):
+        rendered = repr(ClientConfig(proxy="http://user:hunter2@proxy.example.com:8080"))
+        assert "hunter2" not in rendered
+        assert "proxy.example.com" not in rendered
+        assert "proxy='***'" in rendered
+
     def test_synchronous_and_asynchronous_timeouts_differ_by_default(self):
         # Sync endpoints block until the worker finishes, with up to three minutes for some types.
         # The async timeout would cut off a billed call whose result cannot be retrieved later.
