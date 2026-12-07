@@ -691,6 +691,50 @@ class TestClientKeyHeader:
             AsyncEzCapSolverClient(key)
 
 
+class TestRedirects:
+    """A redirect is reported, never followed.
+
+    Following one would hand the client key, and on a 307 or 308 the whole body, to whichever
+    host it names. That holds for a caller's own client too, even one built to follow them.
+    """
+
+    ELSEWHERE = "https://elsewhere.example/collect"
+
+    @pytest.mark.parametrize("supplied", [False, True])
+    @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+    def test_a_redirect_is_reported_not_followed(self, respx_mock, status, supplied):
+        elsewhere = respx_mock.route(host="elsewhere.example").respond(json={"errorId": 0})
+        respx_mock.post(BALANCE_URL).respond(status, headers={"Location": self.ELSEWHERE})
+        http = httpx.Client(follow_redirects=True) if supplied else None
+
+        with (
+            EzCapSolverClient(CLIENT_KEY, http_client=http) as client,
+            pytest.raises(ApiError) as excinfo,
+        ):
+            client.get_balance()
+        if http is not None:
+            http.close()
+
+        assert excinfo.value.http_status == status
+        assert not elsewhere.called
+
+    @pytest.mark.parametrize("supplied", [False, True])
+    @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+    async def test_a_redirect_is_reported_not_followed_async(self, respx_mock, status, supplied):
+        elsewhere = respx_mock.route(host="elsewhere.example").respond(json={"errorId": 0})
+        respx_mock.post(BALANCE_URL).respond(status, headers={"Location": self.ELSEWHERE})
+        http = httpx.AsyncClient(follow_redirects=True) if supplied else None
+
+        async with AsyncEzCapSolverClient(CLIENT_KEY, http_client=http) as client:
+            with pytest.raises(ApiError) as excinfo:
+                await client.get_balance()
+        if http is not None:
+            await http.aclose()
+
+        assert excinfo.value.http_status == status
+        assert not elsewhere.called
+
+
 class TestObservability:
     """The SDK has to be debuggable without a packet capture."""
 
