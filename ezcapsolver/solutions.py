@@ -16,6 +16,7 @@ __all__ = [
     "AkamaiSBSDSolution",
     "AkamaiWebSolution",
     "Cloudflare5sSolution",
+    "CloudflareSolution",
     "CloudflareTurnstileSolution",
     "DataDomeSolution",
     "FunCaptchaClassificationSolution",
@@ -128,6 +129,73 @@ class Cloudflare5sSolution(Model):
     tls_version: str = wire("tlsVersion", default="")
     body: str = wire(default="")
     s_token: str = wire("sToken", default="")
+    extra: dict[str, Any] = extra()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CloudflareSolution(Model):
+    """Solution of every ``CloudFlareTaskProxyless`` step.
+
+    Each step fills only the fields it produces, so every field is optional:
+
+    - Step 1: the browser headers, ``user_agent`` to ``sec_ch_ua_platform_version``.
+    - Step 2: ``payload``, ``first_flow_url`` and ``encode_payload``.
+    - Step 3: ``payload`` and ``turn_page_url``.
+    - Step 4: ``payload``, ``second_flow_url``, ``turnstile_ch`` and
+      ``encode_payload``, which
+      :meth:`~ezcapsolver.tasks.CloudflareTurnstileScript.from_solution` reads for
+      steps 5 and 7.
+    - Step 5: ``payload``, ``token_url``, ``status_url``, ``socket`` and ``png_url``.
+    - Step 6: ``payload`` and ``encode_payload``.
+    - Steps 7, 8 and 9: ``encode_payload``. On step 8 of a standalone Turnstile it
+      is the token.
+    - Step 10: ``now_version``.
+    - Step 11: ``finally_url`` and ``encode_payload``.
+
+    Attributes:
+        user_agent: Step 1: the browser's ``User-Agent`` header.
+        sec_ch_ua: Step 1: the browser's ``Sec-CH-UA`` header.
+        sec_ch_ua_full_version: Step 1: the browser's ``Sec-CH-UA-Full-Version``
+            header.
+        sec_ch_ua_full_version_list: Step 1: the browser's
+            ``Sec-CH-UA-Full-Version-List`` header.
+        accept_language: Step 1: the browser's ``Accept-Language`` header.
+        sec_ch_ua_platform_version: Step 1: the browser's
+            ``Sec-CH-UA-Platform-Version`` header.
+        now_version: Step 10: the current Turnstile path version.
+        payload: Opaque state the following steps take back (steps 2 to 6).
+        encode_payload: What to post next, or the token on step 8 of a standalone
+            Turnstile (steps 2, 4, 6, 7, 8, 9 and 11).
+        first_flow_url: Step 2: where the 5-second flow payloads are posted.
+        turn_page_url: Step 3: the Turnstile frame to load next.
+        second_flow_url: Step 4: where the Turnstile flow payloads are posted.
+        turnstile_ch: Step 4: the ``cf-chl`` header of those posts.
+        token_url: Step 5: the address probed for its ``cf-chl-peek`` header.
+        status_url: Step 5: the address probed for its status code.
+        socket: Step 5: whether the challenge reported socket support.
+        png_url: Step 5: the probe image.
+        finally_url: Step 11: where the JSD submission is posted.
+        extra: Worker fields this release does not model.
+    """
+
+    user_agent: str | None = wire("user_agent", default=None)
+    sec_ch_ua: str | None = wire("sec_ch_ua", default=None)
+    sec_ch_ua_full_version: str | None = wire("sec_ch_ua_full_version", default=None)
+    sec_ch_ua_full_version_list: str | None = wire("sec_ch_ua_full_version_list", default=None)
+    accept_language: str | None = wire("accept_language", default=None)
+    sec_ch_ua_platform_version: str | None = wire("sec_ch_ua_platform_version", default=None)
+    now_version: str | None = wire("now_version", default=None)
+    payload: Any = wire(default=None)
+    encode_payload: str | None = wire("encodePayload", default=None)
+    first_flow_url: str | None = wire("first_flow_url", default=None)
+    turn_page_url: str | None = wire("turnPageUrl", default=None)
+    second_flow_url: str | None = wire("second_flow_url", default=None)
+    turnstile_ch: str | None = wire("TurnstilecH", default=None)
+    token_url: str | None = wire("token_url", default=None)
+    status_url: str | None = wire("status_url", default=None)
+    socket: bool | None = wire(default=None)
+    png_url: str | None = wire("png_url", default=None)
+    finally_url: str | None = wire("finally_url", default=None)
     extra: dict[str, Any] = extra()
 
 

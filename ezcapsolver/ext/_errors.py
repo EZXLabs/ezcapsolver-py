@@ -30,3 +30,21 @@ class DataDomeBlockedError(DataDomeError):
 
     The ban follows the IP, so retry through a different proxy.
     """
+
+
+class CloudflareError(EzCaptchaError):
+    """A Cloudflare workflow could not be completed.
+
+    The message names what failed: an unusable input, a browser step 1 returned
+    without a TLS fingerprint, a page or a step answer missing what the next step
+    needs, or a submission Cloudflare did not accept.
+    """
+
+
+class CloudflareBrowserRequestError(EzCaptchaError):
+    """A request of a Cloudflare workflow to the protected site or to Cloudflare failed.
+
+    These requests do not go to the EzCaptchaSolver API. The message never
+    carries proxy credentials, and the transport failure is not chained, since
+    its own message could.
+    """

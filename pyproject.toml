@@ -44,12 +44,17 @@ Issues = "https://github.com/EZXLabs/ezcapsolver-py/issues"
 Changelog = "https://github.com/EZXLabs/ezcapsolver-py/releases"
 
 [project.optional-dependencies]
-datadome = [
+dd = [
+    "lkrequest>=0.3",
+]
+cf = [
+    "json5>=0.17",
     "lkrequest>=0.3",
 ]
 
 [dependency-groups]
 dev = [
+    "json5>=0.17",
     "lkrequest>=0.3",
     "mypy>=1.11",
     "pytest>=8.0",

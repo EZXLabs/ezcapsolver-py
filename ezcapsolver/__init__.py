@@ -1,7 +1,7 @@
 """EzCaptchaSolver Python SDK.
 
 Python client library for the EzCaptchaSolver service. The synchronous and
-asynchronous clients share models and error types, and all 23 task types go
+asynchronous clients share models and error types, and all 24 task types go
 through one ``solve()`` — the task object carries its own type and solution
 shape. ``sync_solve()`` runs any of them on the service's synchronous endpoint
 instead, returning the same thing without a task ID.
@@ -49,6 +49,7 @@ from .solutions import (
     AkamaiSBSDSolution,
     AkamaiWebSolution,
     Cloudflare5sSolution,
+    CloudflareSolution,
     CloudflareTurnstileSolution,
     DataDomeSolution,
     FunCaptchaClassificationSolution,
@@ -66,6 +67,11 @@ from .tasks import (
     AkamaiSBSDTask,
     AkamaiWebTask,
     Cloudflare5sTask,
+    CloudflareJsdPage,
+    CloudflareMainBody,
+    CloudflareStep,
+    CloudflareTask,
+    CloudflareTurnstileScript,
     CloudflareTurnstileTask,
     DataDomeJsType,
     DataDomeStep,
@@ -107,6 +113,12 @@ __all__ = [
     "ClientConfig",
     "Cloudflare5sSolution",
     "Cloudflare5sTask",
+    "CloudflareJsdPage",
+    "CloudflareMainBody",
+    "CloudflareSolution",
+    "CloudflareStep",
+    "CloudflareTask",
+    "CloudflareTurnstileScript",
     "CloudflareTurnstileSolution",
     "CloudflareTurnstileTask",
     "DataDomeJsType",

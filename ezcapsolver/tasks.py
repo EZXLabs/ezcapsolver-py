@@ -4,7 +4,7 @@ Every task class carries three pieces of metadata: which
 :class:`~ezcapsolver.task_type.TaskType` it maps to, which model its result
 decodes into, and which execution mode the service documents for it. The first
 two are what let a single :meth:`~ezcapsolver.client.EzCapSolverClient.solve` cover
-all 23 types instead of one method each; the third is informational only.
+all 24 types instead of one method each; the third is informational only.
 
 Variants within a family — ReCaptcha V2's high-score and enterprise flavours,
 say — are subclasses that override only ``task_type``, so the field definitions
@@ -14,14 +14,16 @@ are never repeated.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import Any, ClassVar
+from enum import IntEnum, StrEnum
+from typing import Any, ClassVar, Self
 
 from ._wire import Model, extra, wire
+from .errors import SolutionDecodeError
 from .solutions import (
     AkamaiSBSDSolution,
     AkamaiWebSolution,
     Cloudflare5sSolution,
+    CloudflareSolution,
     CloudflareTurnstileSolution,
     DataDomeSolution,
     FunCaptchaClassificationSolution,
@@ -40,6 +42,11 @@ __all__ = [
     "AkamaiSBSDTask",
     "AkamaiWebTask",
     "Cloudflare5sTask",
+    "CloudflareJsdPage",
+    "CloudflareMainBody",
+    "CloudflareStep",
+    "CloudflareTask",
+    "CloudflareTurnstileScript",
     "CloudflareTurnstileTask",
     "DataDomeJsType",
     "DataDomeStep",
@@ -496,6 +503,231 @@ class CloudflareTurnstileTask(Task[CloudflareTurnstileSolution]):
     website_key: str = wire()
     proxy: str | None = wire(default=None, secret=True)
     rq_data: dict[str, Any] | None = wire("rqData", default=None)
+    extra: dict[str, Any] = extra()
+
+
+class CloudflareStep(IntEnum):
+    """Step of a :class:`CloudflareTask`; steps travel on the wire as integers.
+
+    Every run starts with step 1, and then:
+
+    - The 5-second challenge runs steps 2 to 9.
+    - A standalone Turnstile runs step 10, then steps 4 to 8.
+    - A JSD or precursor page runs step 11.
+
+    A step this release does not name can still be sent as a bare ``int``.
+    """
+
+    #: Step 1: the browser User-Agent and Client Hints the service supports. Send
+    #: these headers on every request to the protected site. When step 2 or 11
+    #: fails with ``The UA version is not supported``, run this step again and
+    #: restart the flow with what it returns.
+    UA_VERSION = 1
+    #: Step 2: read the 5-second challenge script and build the first flow payload.
+    FIRST_SCRIPT = 2
+    #: Step 3: read the reply to the first flow payload and name the Turnstile frame.
+    FIRST_FLOW = 3
+    #: Step 4: read the Turnstile page and build its first flow payload, in the
+    #: 5-second and the standalone Turnstile flows alike. When a standalone run
+    #: fails here with ``This turnstile version is not supported``, run step 10
+    #: again and rebuild the page address.
+    TURNSTILE_SCRIPT = 4
+    #: Step 5: read the reply to step 4's payload and name three probe addresses.
+    TURNSTILE_FIRST_FLOW = 5
+    #: Step 6: build the big-array payload from the probe results.
+    BIG_ARRAY_PAYLOAD = 6
+    #: Step 7: build the click payload. Run it when the reply to the big-array
+    #: payload is at least 12 000 characters long, after waiting a second, and
+    #: send the reply to its payload on to step 8 in place of the big-array one.
+    CLICK_PAYLOAD = 7
+    #: Step 8: build the small-array payload of a 5-second challenge, or return
+    #: the token of a standalone Turnstile.
+    SMALL_FLOW = 8
+    #: Step 9: build the final form submission of a 5-second challenge.
+    FINAL_SUBMIT = 9
+    #: Step 10: the current Turnstile path version, ``now_version``.
+    TURNSTILE_VERSION = 10
+    #: Step 11: build the submission of a JSD or precursor page.
+    JSD = 11
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CloudflareMainBody(Model):
+    """What a 5-second challenge page holds, as steps 2, 3, 4 and 9 take it.
+
+    Attributes:
+        payload: Base64 of ``window._cf_chl_opt`` as compact JSON, its keys in
+            source order.
+        url: Address of the challenge script the page loads.
+        c_h: ``cH`` of ``window._cf_chl_opt``.
+        c_upmd_tk: ``cUPMDTk`` of ``window._cf_chl_opt``.
+        concat_history_replace_state: The page's origin followed by the path the
+            page passes to ``history.replaceState``.
+    """
+
+    payload: str = wire()
+    url: str = wire()
+    c_h: str = wire("cH")
+    c_upmd_tk: str = wire("cUPMDTk")
+    concat_history_replace_state: str = wire("concat_historyReplaceState")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CloudflareTurnstileScript(Model):
+    """Step 4's answer, as steps 5 and 7 take it back.
+
+    Attributes:
+        payload: The opaque state step 4 returned.
+        second_flow_url: Where the Turnstile flow payloads are posted.
+        turnstile_ch: The ``cf-chl`` header of those posts.
+        encode_payload: The payload step 4 built.
+    """
+
+    payload: Any = wire()
+    second_flow_url: str = wire("second_flow_url")
+    turnstile_ch: str = wire("TurnstilecH")
+    encode_payload: str = wire("encodePayload")
+
+    @classmethod
+    def from_solution(cls, solution: CloudflareSolution) -> Self:
+        """Take the four fields steps 5 and 7 need out of step 4's answer.
+
+        Raises:
+            SolutionDecodeError: The answer lacks one of them.
+        """
+        fields = {
+            "payload": solution.payload,
+            "second_flow_url": solution.second_flow_url,
+            "turnstile_ch": solution.turnstile_ch,
+            "encode_payload": solution.encode_payload,
+        }
+        missing = [name for name, value in fields.items() if value is None]
+        if missing:
+            raise SolutionDecodeError(
+                raw=solution.to_dict(),
+                cause=ValueError(f"step 4 returned no {', '.join(missing)}"),
+            )
+        return cls(**fields)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CloudflareJsdPage(Model):
+    """What a JSD or precursor page holds, as step 11 takes it.
+
+    Attributes:
+        params_r: ``r`` of ``window.__CF$cv$params``.
+        params_t: ``t`` of ``window.__CF$cv$params``; an empty string when the
+            page sets none.
+        params_api: Whether ``window.__CF$cv$params`` carries an ``api``
+            property.
+        script_text: Base64 of the script the page's ``main.js`` address
+            redirects to.
+    """
+
+    params_r: str = wire("params_r")
+    params_t: str = wire("params_t", default="")
+    params_api: bool = wire("params_api", default=False)
+    script_text: str = wire("script_text")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CloudflareTask(Task[CloudflareSolution]):
+    """Cloudflare, proxyless and in steps (``CloudFlareTaskProxyless``).
+
+    The service never visits the protected site. Each step answers with what to
+    request next; your own client sends that request, and its reply goes into a
+    following step. Send those requests with the headers step 1 returns, from a
+    client whose TLS fingerprint matches that browser.
+
+    One type serves the 5-second challenge, standalone Turnstile and JSD pages,
+    selected by :attr:`step`; :class:`CloudflareStep` lists which steps each one
+    takes. Each step reads only its own fields, and the ones left ``None`` stay
+    off the wire.
+
+    Attributes:
+        step: The step to run. Required, since each step expects its own fields.
+        website_url: Address of the target page, with ``/`` as its path when it
+            has none: ``https://example.com/``, not ``https://example.com``
+            (steps 2, 3, 4, 5 and 11).
+        sec_ch_ua_full_version: The ``Sec-CH-UA-Full-Version`` step 1 returned
+            (steps 2 and 11).
+        first_script_text: Base64 of the challenge script the 5-second page
+            loads (step 2).
+        main_body: What the 5-second page holds (steps 2, 3 and 9, and step 4 of
+            a 5-second challenge).
+        first_flow_5s: Reply to posting step 2's payload to its
+            ``first_flow_url`` (step 3).
+        script_5s_payload: The ``payload`` of step 2 (steps 3 and 9, and step 8
+            of a 5-second challenge).
+        script_5s_first_flow_url: The ``first_flow_url`` of step 2 (step 3).
+        turnstile_page: Base64 of the Turnstile page (step 4).
+        first_flow_data_5s_payload: The ``payload`` of step 3 (steps 4 and 8 of
+            a 5-second challenge).
+        first_flow_data_5s_turn_page_url: Address of the Turnstile page (steps
+            4, 5 and 7). A 5-second challenge takes step 3's ``turn_page_url``. A
+            standalone Turnstile builds it from step 10's ``now_version``, five
+            random characters from ``[a-z0-9]`` and the widget's site key:
+            ``https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/{now_version}/turnstile/f/av0/rch/{random}/{site_key}/light/fbE/new/normal?lang=auto``
+        action: The widget's ``action`` (step 4 of a standalone Turnstile). Sent
+            together with :attr:`cdata`, as an empty string when the widget sets
+            none; a 5-second challenge sends neither.
+        cdata: The widget's ``cdata`` (step 4 of a standalone Turnstile), sent
+            like :attr:`action`.
+        turnstile_first_flow: Reply to posting step 4's payload to its
+            ``second_flow_url`` (step 5).
+        turnstile_script: Step 4's answer (steps 5 and 7); see
+            :meth:`CloudflareTurnstileScript.from_solution`.
+        turnstile_first_flow_data_payload: The ``payload`` of step 5 (step 6).
+        png_base64: Base64 of the image at step 5's ``png_url`` (step 6).
+        ok_token: The ``cf-chl-peek`` header of step 5's ``token_url``, or an
+            empty string when it has none (step 6).
+        status: ``status_`` followed by the status code of step 5's
+            ``status_url`` (step 6).
+        turnstile_script_payload: The ``payload`` of step 4 (steps 6 and 8).
+        big_array_response: Reply to posting step 6's payload (step 7).
+        big_array_payload: The ``payload`` of step 6 (steps 7 and 8).
+        small_flow: Reply to posting step 6's payload, or step 7's when it ran
+            (step 8).
+        small_array_response: Reply to posting step 8's payload to the
+            ``first_flow_url`` (step 9).
+        jsd_page: What the JSD or precursor page holds (step 11).
+        is_precursor: Whether the page loads ``/scripts/precursor`` rather than
+            ``/scripts/jsd`` (step 11).
+        extra: Additional worker parameters.
+    """
+
+    task_type: ClassVar[TaskType] = TaskType.CLOUDFLARE_TASK_PROXYLESS
+    solution_type: ClassVar[type[Model] | None] = CloudflareSolution
+    mode: ClassVar[TaskMode] = TaskMode.SYNC
+
+    step: CloudflareStep | int = wire()
+    website_url: str | None = wire("websiteURL", default=None)
+    sec_ch_ua_full_version: str | None = wire("sec_ch_ua_full_version", default=None)
+    first_script_text: str | None = wire("first_script_text", default=None)
+    main_body: CloudflareMainBody | None = wire("main_body", default=None)
+    first_flow_5s: str | None = wire("first_flow_5s", default=None)
+    script_5s_payload: Any = wire("script_5s_payload", default=None)
+    script_5s_first_flow_url: str | None = wire("script_5s_first_flow_url", default=None)
+    turnstile_page: str | None = wire("turnstile_page", default=None)
+    first_flow_data_5s_payload: Any = wire("first_flow_data_5s_payload", default=None)
+    first_flow_data_5s_turn_page_url: str | None = wire(
+        "first_flow_data_5s_turnPageUrl", default=None
+    )
+    action: str | None = wire(default=None)
+    cdata: str | None = wire(default=None)
+    turnstile_first_flow: str | None = wire("turnstile_first_flow", default=None)
+    turnstile_script: CloudflareTurnstileScript | None = wire("turnstile_script", default=None)
+    turnstile_first_flow_data_payload: Any = wire("turnstile_first_flow_data_payload", default=None)
+    png_base64: str | None = wire("png_base64", default=None)
+    ok_token: str | None = wire("ok_token", default=None)
+    status: str | None = wire(default=None)
+    turnstile_script_payload: Any = wire("turnstile_script_payload", default=None)
+    big_array_response: str | None = wire("big_array_response", default=None)
+    big_array_payload: Any = wire("big_array_payload", default=None)
+    small_flow: str | None = wire("small_flow", default=None)
+    small_array_response: str | None = wire("small_array_response", default=None)
+    jsd_page: CloudflareJsdPage | None = wire("jsd_page", default=None)
+    is_precursor: bool | None = wire("is_precursor", default=None)
     extra: dict[str, Any] = extra()
 
 

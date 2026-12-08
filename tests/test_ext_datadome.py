@@ -452,7 +452,7 @@ async def test_a_missing_extra_names_what_to_install(monkeypatch):
     monkeypatch.delitem(sys.modules, "ezcapsolver.ext._datadome.workflow")
     monkeypatch.setitem(sys.modules, "lkrequest", None)
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[datadome\]"):
+        with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[dd\]"):
             await client.solve_data_dome_workflow(challenge())
 
 

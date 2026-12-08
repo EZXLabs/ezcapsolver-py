@@ -63,8 +63,9 @@ scraped from the site you are working against.
 
 | Example | Task type | |
 | --- | --- | --- |
-| [`cloud_flare_5s_task.py`](cloudflare/cloud_flare_5s_task.py) | `CloudFlare5STask` | needs a proxy; replays the state |
-| [`cloud_flare_turnstile_task.py`](cloudflare/cloud_flare_turnstile_task.py) | `CloudFlareTurnstileTask` | |
+| [`cloudflare_5s_task.py`](cloudflare/cloudflare_5s_task.py) | `CloudFlare5STask` | needs a proxy; replays the state |
+| [`cloudflare_turnstile_task.py`](cloudflare/cloudflare_turnstile_task.py) | `CloudFlareTurnstileTask` | |
+| [`cloudflare_task_proxyless.py`](cloudflare/cloudflare_task_proxyless.py) | `CloudFlareTaskProxyless` | step-by-step Turnstile, no proxy |
 
 ## Akamai
 
