@@ -10,10 +10,20 @@ from ..errors import EzCaptchaError
 if TYPE_CHECKING:
     from ..responses import Solved
     from ..tasks import Task
+    from ._cloudflare import (
+        CloudflareChallenge,
+        CloudflareClearance,
+        CloudflareTurnstile,
+        CloudflareTurnstileToken,
+    )
     from ._datadome import DataDomeChallenge, DataDomeCookie
 
 #: The extra that installs what the DataDome workflow needs.
 _DATADOME_EXTRA = "ezcapsolver-py[dd]"
+#: The extra that installs what the Cloudflare workflows need.
+_CLOUDFLARE_EXTRA = "ezcapsolver-py[cf]"
+#: The modules of that extra the Cloudflare workflows import.
+_CLOUDFLARE_MODULES = frozenset({"json5", "lkrequest"})
 
 
 class AsyncWorkflows(BaseClient):
@@ -74,3 +84,104 @@ class AsyncWorkflows(BaseClient):
                 f"the DataDome workflow needs lkrequest; install {_DATADOME_EXTRA}"
             ) from error
         return await solve_data_dome(self, challenge)
+
+    async def solve_cloudflare_challenge_workflow(
+        self, challenge: CloudflareChallenge
+    ) -> CloudflareClearance | None:
+        """Clear the Cloudflare challenge in front of a page and return its cookies.
+
+        Only the page address is needed; the whole flow runs inside this call:
+
+        1. Step 1 names the browser to present: its headers go on every
+           browser-side request, and its Chrome version picks the TLS
+           fingerprint.
+        2. The target page is fetched. A page without a 5-second or JSD
+           challenge ends the run and returns ``None``.
+        3. A 5-second challenge runs steps 2 to 9, fetching and posting what
+           each step names, then submits the final form back to the page.
+        4. A JSD or precursor challenge loads its script and runs step 11, then
+           posts the submission it returns.
+
+        Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
+        endpoint, so a run costs step 1 plus 7 or 8 tasks for a 5-second
+        challenge (step 7 runs only when Cloudflare asks for a click), or plus
+        1 for a JSD challenge. Step 1 is asked on every run. Browser-side
+        requests go through ``challenge.proxy``. Needs the ``cf`` extra.
+
+        The cookies are tied to the browser in
+        :attr:`~ezcapsolver.ext.CloudflareClearance.browser` and to the IP of
+        the proxy: keep using both on the requests that carry them.
+
+        Args:
+            challenge: The page, and the proxy to reach it through.
+
+        Returns:
+            The cookies and the browser that cleared the challenge, or ``None``
+            when the page carries no challenge.
+
+        Raises:
+            CloudflareError: The flow cannot go on: an unusable ``target_url``
+                or ``proxy``, a browser step 1 returned without a TLS
+                fingerprint, a page or a step answer missing what the next step
+                needs, or a submission Cloudflare did not accept.
+            CloudflareBrowserRequestError: A request to the protected site or to
+                Cloudflare failed.
+            EzCaptchaError: The ``cf`` extra is not installed, or an API call
+                failed as it would from ``sync_solve``.
+        """
+        try:
+            from ._cloudflare.workflow import solve_cloudflare_challenge
+        except ModuleNotFoundError as error:
+            _require_cloudflare_extra(error)
+            raise
+        return await solve_cloudflare_challenge(self, challenge)
+
+    async def solve_cloudflare_turnstile_workflow(
+        self, turnstile: CloudflareTurnstile
+    ) -> CloudflareTurnstileToken:
+        """Get a token for a standalone Cloudflare Turnstile widget.
+
+        The whole flow runs inside this call: step 1 names the browser to
+        present, step 10 the Turnstile version the widget's page address is
+        built from, and steps 4 to 8 work through the widget, loading and
+        posting what each one names. Step 8 returns the token.
+
+        Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
+        endpoint, so a run costs 6 tasks, or 7 when Cloudflare asks for a
+        click. Steps 1 and 10 are asked on every run. Browser-side requests go
+        through ``turnstile.proxy``. Needs the ``cf`` extra.
+
+        Submit the token with the headers of
+        :attr:`~ezcapsolver.ext.CloudflareTurnstileToken.browser`.
+
+        Args:
+            turnstile: The widget, and the proxy to reach Cloudflare through.
+
+        Returns:
+            The token, and the browser it was produced for.
+
+        Raises:
+            CloudflareError: The flow cannot go on: an unusable ``website_url``
+                or ``proxy``, a browser step 1 returned without a TLS
+                fingerprint, or a step answer missing what the next step needs.
+            CloudflareBrowserRequestError: A request to Cloudflare failed.
+            EzCaptchaError: The ``cf`` extra is not installed, or an API call
+                failed as it would from ``sync_solve``.
+        """
+        try:
+            from ._cloudflare.workflow import solve_cloudflare_turnstile
+        except ModuleNotFoundError as error:
+            _require_cloudflare_extra(error)
+            raise
+        return await solve_cloudflare_turnstile(self, turnstile)
+
+
+def _require_cloudflare_extra(error: ModuleNotFoundError) -> None:
+    """Turn a missing Cloudflare dependency into an error naming the extra.
+
+    Any other missing module is left for the caller to re-raise.
+    """
+    if error.name in _CLOUDFLARE_MODULES:
+        raise EzCaptchaError(
+            f"the Cloudflare workflows need lkrequest and json5; install {_CLOUDFLARE_EXTRA}"
+        ) from error

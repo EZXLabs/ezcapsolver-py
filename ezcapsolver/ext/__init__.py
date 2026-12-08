@@ -14,17 +14,41 @@ Extra          Workflow
 =============  ===================================================================
 ``dd``         :meth:`AsyncEzCapSolverClient.solve_data_dome_workflow
                <ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_workflow>`
+``cf``         :meth:`AsyncEzCapSolverClient.solve_cloudflare_challenge_workflow
+               <ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_challenge_workflow>`,
+               :meth:`AsyncEzCapSolverClient.solve_cloudflare_turnstile_workflow
+               <ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_turnstile_workflow>`
 =============  ===================================================================
 
 Importing this module never needs an extra; calling a workflow does.
 Extensions are new, and their API may still change.
 """
 
+from ._cloudflare import (
+    CloudflareBrowser,
+    CloudflareChallenge,
+    CloudflareClearance,
+    CloudflareTurnstile,
+    CloudflareTurnstileToken,
+)
 from ._datadome import DataDomeChallenge, DataDomeCookie
-from ._errors import BrowserRequestError, DataDomeBlockedError, DataDomeError
+from ._errors import (
+    BrowserRequestError,
+    CloudflareBrowserRequestError,
+    CloudflareError,
+    DataDomeBlockedError,
+    DataDomeError,
+)
 
 __all__ = [
     "BrowserRequestError",
+    "CloudflareBrowser",
+    "CloudflareBrowserRequestError",
+    "CloudflareChallenge",
+    "CloudflareClearance",
+    "CloudflareError",
+    "CloudflareTurnstile",
+    "CloudflareTurnstileToken",
     "DataDomeBlockedError",
     "DataDomeChallenge",
     "DataDomeCookie",
