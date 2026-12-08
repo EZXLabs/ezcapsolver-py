@@ -825,6 +825,34 @@ async def test_a_retired_turnstile_version_is_replaced_and_the_widget_retried_on
     assert sent[4]["first_flow_data_5s_turnPageUrl"] == TURNSTILE_PAGE_URL
 
 
+async def test_a_turnstile_version_refused_on_the_retry_is_dropped_too(respx_mock, session):
+    for version in ("a", "b"):
+        page = turnstile_page_url(version, "abc12", "0x4AAA")
+        session.serve("GET", page, FakeResponse(TURNSTILE_PAGE))
+    fresh_page = turnstile_page_url("c", "abc12", "0x4AAA")
+    serve_turnstile(session, fresh_page, "big-array-reply")
+    retired = Refusal("Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED")
+    sent = mock_api(
+        respx_mock,
+        {
+            1: IDENTITY,
+            10: [{"now_version": "a"}, {"now_version": "b"}, {"now_version": "c"}],
+            **turnstile_answers("tok"),
+            4: [retired, retired, SCRIPT_ANSWER],
+        },
+    )
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(ApiError, match="Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED"):
+            await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
+        token = await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
+
+    assert token.token == "tok"
+    # One retry, not a loop; and the next run starts from a new step 10.
+    assert [step["step"] for step in sent] == [1, 10, 4, 10, 4, 10, 4, 5, 6, 8]
+    assert sent[6]["first_flow_data_5s_turnPageUrl"] == fresh_page
+
+
 async def test_a_retired_browser_in_a_turnstile_run_is_dropped_too(respx_mock, session):
     session.serve("GET", TURNSTILE_PAGE_URL, FakeResponse(TURNSTILE_PAGE))
     sent = mock_api(

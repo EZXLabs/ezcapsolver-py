@@ -183,22 +183,43 @@ async def _turnstile_token(
     """Work through the widget at the kept Turnstile version and return its token.
 
     When a step reports that version retired, step 10 is asked again and steps
-    4 to 8 run once more on the new one, in the same session.
+    4 to 8 run once more on the new one, in the same session. A new version
+    refused as well is dropped too, so the next run asks step 10 first.
     """
     version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
     try:
         return await _standalone_turnstile(solver, browser, site, widget, version)
     except ApiError as error:
-        if error.error_code != TURNSTILE_VERSION_NOT_SUPPORTED:
+        if not _forget_retired_version(versions, version, error, retrying=True):
             raise
+    version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
+    try:
+        return await _standalone_turnstile(solver, browser, site, widget, version)
+    except ApiError as error:
+        _forget_retired_version(versions, version, error, retrying=False)
+        raise
+
+
+def _forget_retired_version(
+    versions: CloudflareVersions, version: str, error: ApiError, *, retrying: bool
+) -> bool:
+    """Drop ``version`` when ``error`` reports it retired, and tell whether it did."""
+    if error.error_code != TURNSTILE_VERSION_NOT_SUPPORTED:
+        return False
+    versions.turnstile_version.discard(version)
+    if retrying:
         logger.warning(
             "the service no longer supports the kept Turnstile version %r; "
             "asking step 10 again and retrying the widget once",
             version,
         )
-    versions.turnstile_version.discard(version)
-    version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
-    return await _standalone_turnstile(solver, browser, site, widget, version)
+    else:
+        logger.warning(
+            "the service no longer supports the Turnstile version %r either; "
+            "the next run asks step 10 again",
+            version,
+        )
+    return True
 
 
 async def _standalone_turnstile(

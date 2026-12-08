@@ -189,7 +189,9 @@ class AsyncWorkflows(BaseClient):
         for later runs. A step answering
         ``Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`` means the service has
         retired that version: step 10 is asked again and steps 4 to 8 run once
-        more on the new one. A step answering ``Cloudflare_UA_NOT_SUPPORTED``
+        more on the new one. When that one is refused too, the error is raised
+        and the next run asks step 10 first. A step answering
+        ``Cloudflare_UA_NOT_SUPPORTED``
         is raised as it is with :meth:`solve_cloudflare_challenge_workflow`,
         and the next :meth:`cloudflare_browser` asks step 1 for a new browser.
         Needs the ``cf`` extra.
