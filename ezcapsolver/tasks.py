@@ -520,8 +520,8 @@ class CloudflareStep(IntEnum):
 
     #: Step 1: the browser User-Agent and Client Hints the service supports. Send
     #: these headers on every request to the protected site. When step 2 or 11
-    #: fails with ``The UA version is not supported``, run this step again and
-    #: restart the flow with what it returns.
+    #: fails with the error code ``Cloudflare_UA_NOT_SUPPORTED``, run this step
+    #: again and restart the flow with what it returns.
     UA_VERSION = 1
     #: Step 2: read the 5-second challenge script and build the first flow payload.
     FIRST_SCRIPT = 2
@@ -529,8 +529,8 @@ class CloudflareStep(IntEnum):
     FIRST_FLOW = 3
     #: Step 4: read the Turnstile page and build its first flow payload, in the
     #: 5-second and the standalone Turnstile flows alike. When a standalone run
-    #: fails here with ``This turnstile version is not supported``, run step 10
-    #: again and rebuild the page address.
+    #: fails here with the error code ``Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED``,
+    #: run step 10 again and rebuild the page address.
     TURNSTILE_SCRIPT = 4
     #: Step 5: read the reply to step 4's payload and name three probe addresses.
     TURNSTILE_FIRST_FLOW = 5
