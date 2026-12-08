@@ -22,10 +22,8 @@ from ezcapsolver import ApiError, AsyncEzCapSolverClient, EzCaptchaError
 from ezcapsolver.ext import (
     CloudflareBrowser,
     CloudflareBrowserRequestError,
-    CloudflareChallenge,
     CloudflareClearance,
     CloudflareError,
-    CloudflareTurnstile,
     CloudflareTurnstileToken,
 )
 from ezcapsolver.ext._cloudflare import workflow
@@ -35,7 +33,7 @@ from ezcapsolver.ext._cloudflare.address import (
     turnstile_page_url,
     with_path,
 )
-from ezcapsolver.ext._cloudflare.browser import REDACTED, HeaderSets, chrome_major, scrub
+from ezcapsolver.ext._cloudflare.browser import HeaderSets
 from ezcapsolver.ext._cloudflare.page import (
     JsdParams,
     PageKind,
@@ -112,7 +110,6 @@ SCRIPT_ANSWER = {
     "TurnstilecH": "ts-ch",
     "encodePayload": "enc-4",
 }
-PROXY = "http://user:s3cret@proxy.example.com:8080"
 
 
 def b64(text: str | bytes) -> str:
@@ -261,20 +258,10 @@ class TestPage:
 
 
 class TestHeaders:
-    def test_the_chrome_version_comes_from_the_user_agent(self):
-        assert chrome_major(UA_157) == 157
-        assert chrome_major("Mozilla/5.0 Firefox/133.0") is None
-
     def test_each_header_set_follows_the_reference_order(self):
         headers = HeaderSets(BROWSER)
         page = TARGET_URL
         cases = {
-            "navigation": (
-                headers.navigation(),
-                "sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform upgrade-insecure-requests "
-                "user-agent accept sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest "
-                "accept-encoding accept-language priority",
-            ),
             "get_5s_script": (
                 headers.challenge_script(page),
                 "sec-ch-ua-full-version-list sec-ch-ua-platform sec-ch-ua sec-ch-ua-bitness "
@@ -368,16 +355,6 @@ class TestHeaders:
         assert big_array["origin"] == "https://challenges.cloudflare.com"
         assert big_array["user-agent"] == UA_157
 
-    def test_scrubbing_removes_every_form_of_the_proxy_credentials(self):
-        proxy = "http://user:s%40cret@proxy.example.com:8080"
-        message = f"connect via {proxy} failed; tried user:s@cret, user:s%40cret, s@cret, s%40cret"
-        scrubbed = scrub(message, proxy)
-        for leaked in ("s@cret", "s%40cret", proxy):
-            assert leaked not in scrubbed
-        assert REDACTED in scrubbed
-        assert scrub("plain failure", None) == "plain failure"
-        assert scrub("plain failure", "not a url") == "plain failure"
-
 
 class Fetches:
     """A fetch that counts its runs, yields once, and answers v1, v2, ... in turn."""
@@ -411,24 +388,17 @@ class TestCached:
             await cached.get(failing)
         assert await cached.get(Fetches()) == "v1"
 
-    async def test_a_retired_answer_is_replaced_once(self):
+    async def test_a_discarded_answer_is_fetched_again_once(self):
         cached: Cached[str] = Cached()
         fetch = Fetches()
         retired = await cached.get(fetch)
 
-        first = await cached.replace(retired, fetch)
-        # A second run that met the retired answer too gets the replacement.
-        second = await cached.replace(retired, fetch)
-        assert first == second == await cached.get(fetch) == "v2"
+        cached.discard(retired)
+        replacement = await cached.get(fetch)
+        # A second run that met the retired answer too keeps the replacement.
+        cached.discard(retired)
+        assert replacement == await cached.get(fetch) == "v2"
         assert fetch.count == 2
-
-    async def test_a_failed_replacement_keeps_nothing(self):
-        cached: Cached[str] = Cached()
-        retired = await cached.get(Fetches())
-
-        with pytest.raises(CloudflareError):
-            await cached.replace(retired, failing)
-        assert await cached.get(Fetches()) == "v1"
 
 
 # --------------------------------------------------------------------------
@@ -500,13 +470,11 @@ class FakeSession:
 
 
 @pytest.fixture
-def browser(monkeypatch: pytest.MonkeyPatch) -> FakeSession:
-    """Replace the lkrequest session with a fake the test fills in, without pauses."""
-    session = FakeSession()
-    monkeypatch.setattr(workflow, "open_session", lambda identity, proxy: session)
+def session(monkeypatch: pytest.MonkeyPatch) -> FakeSession:
+    """A fake lkrequest session the test fills in, and no pauses."""
     monkeypatch.setattr(workflow, "random_segment", lambda: "abc12")
     monkeypatch.setattr(workflow, "CLICK_DELAY", 0)
-    return session
+    return FakeSession()
 
 
 @dataclass(frozen=True)
@@ -568,8 +536,7 @@ def turnstile_answers(step_8: str) -> dict[int, dict[str, Any]]:
 
 
 def serve_five_second(session: FakeSession, verdict: FakeResponse) -> None:
-    """Every page and Cloudflare endpoint one 5-second run touches."""
-    session.serve("GET", TARGET_URL, FakeResponse(FIVE_SECOND_PAGE, status=403))
+    """Every Cloudflare endpoint one 5-second run touches, after the page itself."""
     session.serve("GET", f"{SITE}{CHALLENGE_SCRIPT_PATH}", FakeResponse("challenge-script"))
     session.serve("POST", FLOW_1, FakeResponse("first-flow-reply"), body="enc-2")
     serve_turnstile(session, TURNSTILE_FRAME, "big-array-reply")
@@ -587,14 +554,14 @@ FIVE_SECOND_ANSWERS = {
 }
 
 
-async def test_a_five_second_page_is_cleared(respx_mock, browser):
-    serve_five_second(browser, FakeResponse("<html>welcome</html>"))
-    browser.jar = [("__cf_bm", "bm1"), ("cf_clearance", "cc1"), ("__cf_bm", "older")]
+async def test_a_five_second_page_is_cleared(respx_mock, session):
+    serve_five_second(session, FakeResponse("<html>welcome</html>"))
+    session.jar = [("__cf_bm", "bm1"), ("cf_clearance", "cc1"), ("__cf_bm", "older")]
     sent = mock_api(respx_mock, FIVE_SECOND_ANSWERS)
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         clearance = await client.solve_cloudflare_challenge_workflow(
-            CloudflareChallenge(target_url=SITE)
+            session, SITE, FIVE_SECOND_PAGE
         )
 
     assert clearance == CloudflareClearance(
@@ -657,8 +624,7 @@ async def test_a_five_second_page_is_cleared(respx_mock, browser):
             main_body=MAIN_BODY,
         ),
     ]
-    assert [(request.method, request.url) for request in browser.requests] == [
-        ("GET", TARGET_URL),
+    assert [(request.method, request.url) for request in session.requests] == [
         ("GET", f"{SITE}{CHALLENGE_SCRIPT_PATH}"),
         ("POST", FLOW_1),
         ("GET", TURNSTILE_FRAME),
@@ -671,22 +637,22 @@ async def test_a_five_second_page_is_cleared(respx_mock, browser):
         ("POST", TARGET_URL),
     ]
     # Every request names its own header order, so the preset cannot reorder it.
-    for request in browser.requests:
+    for request in session.requests:
         assert request.order == header_names(request.headers), request.url
-    submission = dict(browser.requests[-1].headers)
+    submission = dict(session.requests[-1].headers)
     assert submission["referer"] == f"{TARGET_URL}?__cf_chl_tk=tk123"
     assert submission["cookie"] == ""
-    assert browser.closed
+    assert not session.closed
 
 
-async def test_a_submission_answered_with_a_redirect_leaves_no_body(respx_mock, browser):
-    serve_five_second(browser, FakeResponse("moved", status=302, headers={"location": "/"}))
-    browser.jar = [("cf_clearance", "cc1")]
+async def test_a_submission_answered_with_a_redirect_leaves_no_body(respx_mock, session):
+    serve_five_second(session, FakeResponse("moved", status=302, headers={"location": "/"}))
+    session.jar = [("cf_clearance", "cc1")]
     mock_api(respx_mock, FIVE_SECOND_ANSWERS)
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         clearance = await client.solve_cloudflare_challenge_workflow(
-            CloudflareChallenge(target_url=TARGET_URL)
+            session, TARGET_URL, FIVE_SECOND_PAGE
         )
 
     assert clearance is not None
@@ -694,28 +660,25 @@ async def test_a_submission_answered_with_a_redirect_leaves_no_body(respx_mock, 
     assert clearance.cookies == {"cf_clearance": "cc1"}
 
 
-async def test_a_rejected_submission_is_reported(respx_mock, browser):
-    serve_five_second(browser, FakeResponse(FIVE_SECOND_PAGE, status=403))
+async def test_a_rejected_submission_is_reported(respx_mock, session):
+    serve_five_second(session, FakeResponse(FIVE_SECOND_PAGE, status=403))
     mock_api(respx_mock, FIVE_SECOND_ANSWERS)
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(CloudflareError, match="not cleared"):
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL)
-            )
-    assert browser.closed
+            await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, FIVE_SECOND_PAGE)
+    assert not session.closed
 
 
 @pytest.mark.parametrize("kind", ["jsd", "precursor"])
-async def test_a_jsd_page_is_cleared(respx_mock, browser, kind):
+async def test_a_jsd_page_is_cleared(respx_mock, session, kind):
     page = (
         "<html><script>window.__CF$cv$params={r:'ray1',t:'MTcz'};</script>"
         f'<script src="/cdn-cgi/challenge-platform/scripts/{kind}/main.js"></script></html>'
     )
     main_js = f"{SITE}/cdn-cgi/challenge-platform/scripts/{kind}/main.js?ray=ray1"
     script_url = f"{SITE}/cdn-cgi/challenge-platform/h/b/scripts/{kind}/main.js"
-    browser.serve("GET", TARGET_URL, FakeResponse(page))
-    browser.serve(
+    session.serve(
         "GET",
         main_js,
         FakeResponse(
@@ -723,18 +686,16 @@ async def test_a_jsd_page_is_cleared(respx_mock, browser, kind):
             headers={"location": f"/cdn-cgi/challenge-platform/h/b/scripts/{kind}/main.js"},
         ),
     )
-    browser.serve("GET", script_url, FakeResponse("jsd-script"))
-    browser.serve("POST", f"{SITE}/finally", FakeResponse("ok"), body="jsd-submission")
-    browser.jar = [("cf_clearance", "jsd-clearance")]
+    session.serve("GET", script_url, FakeResponse("jsd-script"))
+    session.serve("POST", f"{SITE}/finally", FakeResponse("ok"), body="jsd-submission")
+    session.jar = [("cf_clearance", "jsd-clearance")]
     sent = mock_api(
         respx_mock,
         {1: IDENTITY, 11: {"finally_url": f"{SITE}/finally", "encodePayload": "jsd-submission"}},
     )
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        clearance = await client.solve_cloudflare_challenge_workflow(
-            CloudflareChallenge(target_url=TARGET_URL)
-        )
+        clearance = await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, page)
 
     assert clearance == CloudflareClearance(
         cookies={"cf_clearance": "jsd-clearance"}, body="", browser=BROWSER
@@ -754,13 +715,12 @@ async def test_a_jsd_page_is_cleared(respx_mock, browser, kind):
             is_precursor=kind == "precursor",
         ),
     ]
-    assert [(request.method, request.url) for request in browser.requests] == [
-        ("GET", TARGET_URL),
+    assert [(request.method, request.url) for request in session.requests] == [
         ("GET", main_js),
         ("GET", script_url),
         ("POST", f"{SITE}/finally"),
     ]
-    assert dict(browser.requests[-1].headers)["origin"] == SITE
+    assert dict(session.requests[-1].headers)["origin"] == SITE
 
 
 @pytest.mark.parametrize(
@@ -775,14 +735,13 @@ async def test_a_jsd_page_is_cleared(respx_mock, browser, kind):
         ),
     ],
 )
-async def test_a_jsd_run_that_goes_wrong_says_where(respx_mock, browser, redirect, verdict, reason):
+async def test_a_jsd_run_that_goes_wrong_says_where(respx_mock, session, redirect, verdict, reason):
     page = "<html><script>window.__CF$cv$params={r:'ray1'};</script></html>"
-    browser.serve("GET", TARGET_URL, FakeResponse(page))
-    browser.serve(
+    session.serve(
         "GET", f"{SITE}/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=ray1", redirect
     )
-    browser.serve("GET", f"{SITE}/next", FakeResponse("jsd-script"))
-    browser.serve("POST", f"{SITE}/finally", verdict, body="jsd-submission")
+    session.serve("GET", f"{SITE}/next", FakeResponse("jsd-script"))
+    session.serve("POST", f"{SITE}/finally", verdict, body="jsd-submission")
     mock_api(
         respx_mock,
         {1: IDENTITY, 11: {"finally_url": f"{SITE}/finally", "encodePayload": "jsd-submission"}},
@@ -790,48 +749,47 @@ async def test_a_jsd_run_that_goes_wrong_says_where(respx_mock, browser, redirec
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(CloudflareError, match=reason):
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL)
-            )
+            await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, page)
 
 
-async def test_a_page_without_a_challenge_costs_only_the_identity_step(respx_mock, browser):
-    browser.serve("GET", TARGET_URL, FakeResponse("<html>welcome</html>"))
+async def test_a_page_without_a_challenge_costs_nothing(respx_mock, session):
     sent = mock_api(respx_mock, {1: IDENTITY})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         assert (
             await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL)
+                session, TARGET_URL, "<html>welcome</html>"
             )
             is None
         )
 
-    assert sent == [task(1)]
-    assert browser.closed
+    assert sent == []
+    assert session.requests == []
+    assert not session.closed
 
 
 TURNSTILE_PAGE_URL = turnstile_page_url("b", "abc12", "0x4AAA")
 
 
-async def test_a_second_turnstile_run_reuses_steps_1_and_10(respx_mock, browser):
-    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
+async def test_a_second_turnstile_run_reuses_steps_1_and_10(respx_mock, session):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
     sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
-    widget = CloudflareTurnstile(website_url=f"{SITE}/login", website_key="0x4AAA")
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         for _ in range(2):
-            assert (await client.solve_cloudflare_turnstile_workflow(widget)).token == "tok"
+            assert (
+                await client.solve_cloudflare_turnstile_workflow(session, f"{SITE}/login", "0x4AAA")
+            ).token == "tok"
 
     assert [step["step"] for step in sent] == [1, 10, 4, 5, 6, 8, 4, 5, 6, 8]
 
 
 async def test_a_retired_turnstile_version_is_replaced_and_the_widget_retried_once(
-    respx_mock, browser
+    respx_mock, session
 ):
     retired_page = turnstile_page_url("a", "abc12", "0x4AAA")
-    browser.serve("GET", retired_page, FakeResponse(TURNSTILE_PAGE))
-    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
+    session.serve("GET", retired_page, FakeResponse(TURNSTILE_PAGE))
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
     sent = mock_api(
         respx_mock,
         {
@@ -843,9 +801,7 @@ async def test_a_retired_turnstile_version_is_replaced_and_the_widget_retried_on
     )
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        token = await client.solve_cloudflare_turnstile_workflow(
-            CloudflareTurnstile(website_url=f"{SITE}/login", website_key="0x4AAA")
-        )
+        token = await client.solve_cloudflare_turnstile_workflow(session, f"{SITE}/login", "0x4AAA")
 
     assert token == CloudflareTurnstileToken(token="tok", browser=BROWSER)
     # The retry keeps the browser and asks only step 10 again.
@@ -854,13 +810,35 @@ async def test_a_retired_turnstile_version_is_replaced_and_the_widget_retried_on
     assert sent[4]["first_flow_data_5s_turnPageUrl"] == TURNSTILE_PAGE_URL
 
 
-async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, browser):
-    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
+async def test_a_retired_browser_in_a_turnstile_run_is_dropped_too(respx_mock, session):
+    session.serve("GET", TURNSTILE_PAGE_URL, FakeResponse(TURNSTILE_PAGE))
+    sent = mock_api(
+        respx_mock,
+        {
+            1: [IDENTITY, IDENTITY_158],
+            10: {"now_version": "b"},
+            4: Refusal("Cloudflare_UA_NOT_SUPPORTED"),
+        },
+    )
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(ApiError) as excinfo:
+            await client.solve_cloudflare_turnstile_workflow(session, f"{SITE}/login", "0x4AAA")
+        assert excinfo.value.error_code == "Cloudflare_UA_NOT_SUPPORTED"
+        # Not retried, and the Turnstile version stays kept...
+        assert [step["step"] for step in sent] == [1, 10, 4]
+        # ...but the browser is asked for again.
+        assert (await client.cloudflare_browser()).user_agent == UA_158
+    assert [step["step"] for step in sent] == [1, 10, 4, 1]
+
+
+async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, session):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
     sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         token = await client.solve_cloudflare_turnstile_workflow(
-            CloudflareTurnstile(website_url=f"{SITE}/login", website_key="0x4AAA", action="login")
+            session, f"{SITE}/login", "0x4AAA", action="login"
         )
 
     assert token == CloudflareTurnstileToken(token="tok", browser=BROWSER)
@@ -881,23 +859,21 @@ async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, browser):
         turnstile_script_payload={"s": 4},
         big_array_payload={"s": 6},
     )
-    frame, first_flow, big_array = browser.requests[0], browser.requests[1], browser.requests[5]
+    frame, first_flow, big_array = session.requests[0], session.requests[1], session.requests[5]
     assert (frame.url, dict(frame.headers)["referer"]) == (TURNSTILE_PAGE_URL, f"{SITE}/login")
     assert (first_flow.body, dict(first_flow.headers)["cf-chl"]) == (b"enc-4", "ts-ch")
     assert "cookie" in dict(first_flow.headers)
     assert (big_array.body, "cookie" in dict(big_array.headers)) == (b"enc-6", False)
-    assert browser.closed
+    assert not session.closed
 
 
 @pytest.mark.parametrize(("length", "clicks"), [(11_999, False), (12_000, True)])
-async def test_a_long_big_array_reply_asks_for_a_click(respx_mock, browser, length, clicks):
-    serve_turnstile(browser, TURNSTILE_PAGE_URL, "x" * length)
+async def test_a_long_big_array_reply_asks_for_a_click(respx_mock, session, length, clicks):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "x" * length)
     sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        await client.solve_cloudflare_turnstile_workflow(
-            CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA")
-        )
+        await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
 
     steps = [step["step"] for step in sent]
     if not clicks:
@@ -914,23 +890,21 @@ async def test_a_long_big_array_reply_asks_for_a_click(respx_mock, browser, leng
     )
     # The reply to the click payload stands in for the big-array one.
     assert sent[6]["small_flow"] == "click-reply"
-    click = browser.requests[-1]
+    click = session.requests[-1]
     assert (click.method, click.body, "cookie" in dict(click.headers)) == ("POST", b"enc-7", True)
 
 
-async def test_failed_probes_are_retried_or_done_without(respx_mock, browser):
-    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
+async def test_failed_probes_are_retried_or_done_without(respx_mock, session):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
     # The status and image probes get one retry; the token probe goes without.
-    browser.serve("GET", STATUS_URL, [lkrequest.LkTimeoutError("timed out"), FakeResponse()])
+    session.serve("GET", STATUS_URL, [lkrequest.LkTimeoutError("timed out"), FakeResponse()])
     image = FakeResponse(PNG, headers={"content-type": "image/png"})
-    browser.serve("GET", PNG_URL, [lkrequest.LkTimeoutError("timed out"), image])
-    browser.serve("GET", TOKEN_URL, lkrequest.LkTimeoutError("timed out"))
+    session.serve("GET", PNG_URL, [lkrequest.LkTimeoutError("timed out"), image])
+    session.serve("GET", TOKEN_URL, lkrequest.LkTimeoutError("timed out"))
     sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        token = await client.solve_cloudflare_turnstile_workflow(
-            CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA")
-        )
+        token = await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
 
     assert token.token == "tok"
     big_array = sent[4]
@@ -939,7 +913,7 @@ async def test_failed_probes_are_retried_or_done_without(respx_mock, browser):
         b64(PNG),
         "",
     )
-    probes = [request.url for request in browser.requests if request.method == "GET"]
+    probes = [request.url for request in session.requests if request.method == "GET"]
     assert probes.count(STATUS_URL) == 2
     assert probes.count(PNG_URL) == 2
 
@@ -951,64 +925,38 @@ async def test_failed_probes_are_retried_or_done_without(respx_mock, browser):
         (FakeResponse(b"", headers={"content-type": "image/png"}), "empty"),
     ],
 )
-async def test_a_probe_image_that_is_not_a_png_fails_the_run(respx_mock, browser, image, reason):
-    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
-    browser.serve("GET", PNG_URL, image)
+async def test_a_probe_image_that_is_not_a_png_fails_the_run(respx_mock, session, image, reason):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
+    session.serve("GET", PNG_URL, image)
     mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(CloudflareError, match=reason):
-            await client.solve_cloudflare_turnstile_workflow(
-                CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA")
-            )
-    assert browser.closed
+            await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
+    assert not session.closed
 
 
-async def test_a_step_answer_missing_a_field_names_it(respx_mock, browser):
-    browser.serve("GET", TURNSTILE_PAGE_URL, FakeResponse(TURNSTILE_PAGE))
+async def test_a_step_answer_missing_a_field_names_it(respx_mock, session):
+    session.serve("GET", TURNSTILE_PAGE_URL, FakeResponse(TURNSTILE_PAGE))
     incomplete = {key: value for key, value in SCRIPT_ANSWER.items() if key != "TurnstilecH"}
     mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, 4: incomplete})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(CloudflareError, match="step 4 returned no TurnstilecH"):
-            await client.solve_cloudflare_turnstile_workflow(
-                CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA")
-            )
+            await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
 
 
-async def test_a_failed_browser_request_never_shows_the_proxy(respx_mock, browser):
-    browser.serve("GET", TARGET_URL, lkrequest.ProxyError(f"proxy {PROXY} refused"))
+async def test_a_failed_browser_request_carries_its_cause(respx_mock, session):
+    failure = lkrequest.ProxyError("proxy refused")
+    session.serve("GET", f"{SITE}/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=ray1", failure)
     mock_api(respx_mock, {1: IDENTITY})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        with pytest.raises(CloudflareBrowserRequestError) as excinfo:
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL, proxy=PROXY)
-            )
+        with pytest.raises(CloudflareBrowserRequestError, match="proxy refused") as excinfo:
+            await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, JSD_PAGE)
 
-    error = excinfo.value
-    assert "s3cret" not in f"{error} {error!r}"
-    assert REDACTED in str(error)
-    # Neither the transport error nor its context travels with it.
-    assert error.__cause__ is None
-    assert error.__context__ is None
-    assert browser.closed
-
-
-async def test_an_unsupported_chrome_version_stops_before_the_site_and_is_not_kept(respx_mock):
-    # No fake session: the real one must refuse to open.
-    ua_99 = UA_157.replace("Chrome/157", "Chrome/99")
-    sent = mock_api(respx_mock, {1: {**IDENTITY, "user_agent": ua_99}})
-
-    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        # Each run asks step 1 again: keeping the browser would fail every run
-        # before any step could report it retired.
-        for _ in range(2):
-            with pytest.raises(CloudflareError, match="Chrome 99"):
-                await client.solve_cloudflare_challenge_workflow(
-                    CloudflareChallenge(target_url=TARGET_URL)
-                )
-    assert sent == [task(1), task(1)]
+    assert excinfo.value.__cause__ is failure
+    assert not session.closed
 
 
 UA_158 = UA_157.replace("Chrome/157", "Chrome/158")
@@ -1019,8 +967,7 @@ JSD_ANSWER = {"finally_url": f"{SITE}/finally", "encodePayload": "jsd-submission
 
 
 def serve_jsd(session: FakeSession) -> None:
-    """Every page and Cloudflare endpoint one JSD run touches."""
-    session.serve("GET", TARGET_URL, FakeResponse(JSD_PAGE))
+    """Every Cloudflare endpoint one JSD run touches, after the page itself."""
     session.serve(
         "GET",
         f"{SITE}/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=ray1",
@@ -1030,86 +977,55 @@ def serve_jsd(session: FakeSession) -> None:
     session.serve("POST", f"{SITE}/finally", FakeResponse("ok"), body="jsd-submission")
 
 
-async def test_later_runs_reuse_the_browser_of_the_first(respx_mock, browser):
-    browser.serve("GET", TARGET_URL, FakeResponse("<html>welcome</html>"))
-    sent = mock_api(respx_mock, {1: IDENTITY})
+async def test_the_workflows_present_the_browser_of_one_step_1(respx_mock, session):
+    serve_jsd(session)
+    sent = mock_api(respx_mock, {1: IDENTITY, 11: JSD_ANSWER})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        browser = await client.cloudflare_browser()
         for _ in range(2):
-            assert (
-                await client.solve_cloudflare_challenge_workflow(
-                    CloudflareChallenge(target_url=TARGET_URL)
-                )
-                is None
+            clearance = await client.solve_cloudflare_challenge_workflow(
+                session, TARGET_URL, JSD_PAGE
             )
+            assert clearance is not None
+            assert clearance.browser == browser
+        assert await client.cloudflare_browser() == browser
 
-    assert sent == [task(1)]
-    assert [request.url for request in browser.requests] == [TARGET_URL, TARGET_URL]
+    assert [step["step"] for step in sent] == [1, 11, 11]
+    assert not session.closed
 
 
-async def test_a_retired_browser_is_replaced_and_the_run_retried_once(respx_mock, browser):
-    serve_jsd(browser)
+async def test_a_retired_browser_is_dropped_and_the_error_raised(respx_mock, session):
+    serve_jsd(session)
     sent = mock_api(
         respx_mock,
-        {
-            1: [IDENTITY, IDENTITY_158],
-            11: [Refusal("Cloudflare_UA_NOT_SUPPORTED"), JSD_ANSWER],
-        },
+        {1: [IDENTITY, IDENTITY_158], 11: [Refusal("Cloudflare_UA_NOT_SUPPORTED"), JSD_ANSWER]},
     )
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        clearance = await client.solve_cloudflare_challenge_workflow(
-            CloudflareChallenge(target_url=TARGET_URL)
-        )
+        with pytest.raises(ApiError) as excinfo:
+            await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, JSD_PAGE)
+        assert excinfo.value.error_code == "Cloudflare_UA_NOT_SUPPORTED"
+        # The page and the session are the caller's, so the run is not retried...
+        assert [step["step"] for step in sent] == [1, 11]
+        # ...but the next browser comes from a new step 1, and a run with it passes.
+        assert (await client.cloudflare_browser()).user_agent == UA_158
+        clearance = await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, JSD_PAGE)
 
     assert clearance is not None
     assert clearance.browser.user_agent == UA_158
     assert [step["step"] for step in sent] == [1, 11, 1, 11]
     assert sent[3]["sec_ch_ua_full_version"] == '"158.0.0.0"'
-    # The run starts over from the page with the new browser.
-    assert [request.url for request in browser.requests].count(TARGET_URL) == 2
-    assert dict(browser.requests[-1].headers)["user-agent"] == UA_158
 
 
-async def test_a_browser_refused_again_after_the_retry_fails_the_run(respx_mock, browser):
-    serve_jsd(browser)
-    sent = mock_api(
-        respx_mock,
-        {1: [IDENTITY, IDENTITY_158], 11: Refusal("Cloudflare_UA_NOT_SUPPORTED")},
-    )
-
-    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        with pytest.raises(ApiError) as excinfo:
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL)
-            )
-
-    assert excinfo.value.error_code == "Cloudflare_UA_NOT_SUPPORTED"
-    assert [step["step"] for step in sent] == [1, 11, 1, 11]
-
-
-async def test_an_unusable_proxy_is_refused_without_showing_it(respx_mock):
-    mock_api(respx_mock, {1: IDENTITY})
-    proxy = "http://user:s3cret@proxy.example.com:port"
-
-    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        with pytest.raises(CloudflareError, match="proxy is not usable") as excinfo:
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL, proxy=proxy)
-            )
-    assert "s3cret" not in str(excinfo.value)
-
-
-async def test_an_unusable_address_fails_before_any_task(respx_mock):
+async def test_an_unusable_address_fails_before_any_task(respx_mock, session):
     sent = mock_api(respx_mock, {})
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        with pytest.raises(CloudflareError, match="target_url"):
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url="example.com/login")
-            )
+        with pytest.raises(CloudflareError, match="website_url"):
+            await client.solve_cloudflare_challenge_workflow(session, "example.com/login", JSD_PAGE)
         with pytest.raises(CloudflareError, match="website_url"):
             await client.solve_cloudflare_turnstile_workflow(
-                CloudflareTurnstile(website_url="ftp://example.com/", website_key="0x4AAA")
+                session, "ftp://example.com/", "0x4AAA"
             )
     assert sent == []
 
@@ -1121,24 +1037,18 @@ async def test_a_missing_extra_names_what_to_install(monkeypatch, missing):
     monkeypatch.setitem(sys.modules, missing, None)
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[cf\]"):
-            await client.solve_cloudflare_challenge_workflow(
-                CloudflareChallenge(target_url=TARGET_URL)
-            )
+            await client.cloudflare_browser()
         with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[cf\]"):
-            await client.solve_cloudflare_turnstile_workflow(
-                CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA")
-            )
+            await client.solve_cloudflare_challenge_workflow(FakeSession(), TARGET_URL, JSD_PAGE)
+        with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[cf\]"):
+            await client.solve_cloudflare_turnstile_workflow(FakeSession(), TARGET_URL, "0x4AAA")
 
 
-def test_inputs_keep_the_proxy_out_of_repr():
-    for value in (
-        CloudflareChallenge(target_url=TARGET_URL, proxy=PROXY),
-        CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA", proxy=PROXY),
-    ):
-        assert "s3cret" not in repr(value)
-        assert "proxy.example.com" not in repr(value)
+async def test_a_widget_without_action_or_cdata_sends_them_empty(respx_mock, session):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
+    sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
 
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        await client.solve_cloudflare_turnstile_workflow(session, TARGET_URL, "0x4AAA")
 
-def test_a_turnstile_widget_without_action_or_cdata_sends_them_empty():
-    widget = CloudflareTurnstile(website_url=TARGET_URL, website_key="0x4AAA")
-    assert (widget.action, widget.cdata, widget.proxy) == ("", "", None)
+    assert (sent[2]["action"], sent[2]["cdata"]) == ("", "")

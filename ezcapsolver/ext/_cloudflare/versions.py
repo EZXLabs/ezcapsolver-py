@@ -34,21 +34,16 @@ class Cached[T]:
                 self._value = await fetch()
             return self._value
 
-    async def replace(self, retired: T, fetch: Callable[[], Awaitable[T]]) -> T:
-        """Return an answer to use instead of ``retired``, which a step reported unsupported.
+    def discard(self, retired: T) -> None:
+        """Drop ``retired``, which a step reported no longer supported.
 
-        ``fetch`` runs only while ``retired`` is still the kept answer: callers
-        that ran into it together pay for one replacement, and those after the
-        first get the replacement it fetched.
+        The next :meth:`get` fetches a replacement. A replacement another run
+        already fetched is kept, so runs that ran into the same retired answer
+        together pay for one new one. Nothing awaits between the check and the
+        drop, so no other task can step in between them.
         """
-        async with self._lock:
-            if self._value is not None and self._value is not retired:
-                return self._value
-            # Dropped first, so a failed fetch leaves the next caller to fetch
-            # again instead of reusing what the service retired.
+        if self._value is retired:
             self._value = None
-            self._value = await fetch()
-            return self._value
 
 
 class CloudflareVersions:

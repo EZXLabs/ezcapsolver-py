@@ -24,13 +24,7 @@ Importing this module never needs an extra; calling a workflow does.
 Extensions are new, and their API may still change.
 """
 
-from ._cloudflare import (
-    CloudflareBrowser,
-    CloudflareChallenge,
-    CloudflareClearance,
-    CloudflareTurnstile,
-    CloudflareTurnstileToken,
-)
+from ._cloudflare import CloudflareBrowser, CloudflareClearance, CloudflareTurnstileToken
 from ._datadome import DataDomeChallenge, DataDomeCookie
 from ._errors import (
     BrowserRequestError,
@@ -44,10 +38,8 @@ __all__ = [
     "BrowserRequestError",
     "CloudflareBrowser",
     "CloudflareBrowserRequestError",
-    "CloudflareChallenge",
     "CloudflareClearance",
     "CloudflareError",
-    "CloudflareTurnstile",
     "CloudflareTurnstileToken",
     "DataDomeBlockedError",
     "DataDomeChallenge",

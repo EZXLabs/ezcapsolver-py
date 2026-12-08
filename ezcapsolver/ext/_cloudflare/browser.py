@@ -2,15 +2,12 @@
 
 Cloudflare compares what each request claims against how it is sent, so every
 header set here is the reference flow's dict for that request, in its order, and
-the run sends each one in exactly that order. The TLS fingerprint follows the
-Chrome version step 1 names.
+the run sends each one in exactly that order, through the caller's session.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
-from urllib.parse import unquote, urlsplit
 
 from .address import CHALLENGES_ORIGIN
 from .models import CloudflareBrowser
@@ -20,7 +17,7 @@ type Headers = list[tuple[str, str]]
 
 #: ``Accept-Encoding`` Chrome sends.
 ACCEPT_ENCODING = "gzip, deflate, br, zstd"
-#: ``Accept`` of a document navigation and of the final 5-second submission.
+#: ``Accept`` of the final 5-second submission, a document navigation.
 DOCUMENT_ACCEPT = (
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,"
     "image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
@@ -46,40 +43,6 @@ ARCH = '"x86"'
 MODEL = '""'
 #: ``Sec-CH-UA-Mobile``, fixed by the reference flow.
 MOBILE = "?0"
-#: What replaces proxy credentials in an error message.
-REDACTED = "[REDACTED]"
-
-_CHROME_VERSION = re.compile(r"Chrome/(\d+)")
-
-
-def chrome_major(user_agent: str) -> int | None:
-    """Return the Chrome major version a user agent names, or ``None``."""
-    found = _CHROME_VERSION.search(user_agent)
-    return int(found[1]) if found else None
-
-
-def scrub(message: str, proxy: str | None) -> str:
-    """Replace every form the proxy credentials could take in a message.
-
-    That is the whole proxy address, and its password and user-password pair,
-    each both as written and percent-decoded.
-    """
-    if not proxy:
-        return message
-    secrets = {proxy}
-    try:
-        parts = urlsplit(proxy)
-        username, password = parts.username, parts.password
-    except ValueError:
-        username = password = None
-    if password:
-        for secret in (f"{username or ''}:{password}", password):
-            secrets.update((secret, unquote(secret)))
-    # Longest first, so a whole address is replaced before a piece of it.
-    for secret in sorted(secrets, key=len, reverse=True):
-        if secret:
-            message = message.replace(secret, REDACTED)
-    return message
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,29 +56,6 @@ class HeaderSets:
     """
 
     identity: CloudflareBrowser
-
-    def navigation(self) -> Headers:
-        """Return the headers of the first visit to the target page.
-
-        The reference flow leaves this request to its caller, so these are what
-        Chrome sends for a top-level navigation.
-        """
-        browser = self.identity
-        return [
-            ("sec-ch-ua", browser.sec_ch_ua),
-            ("sec-ch-ua-mobile", MOBILE),
-            ("sec-ch-ua-platform", PLATFORM),
-            ("upgrade-insecure-requests", "1"),
-            ("user-agent", browser.user_agent),
-            ("accept", DOCUMENT_ACCEPT),
-            ("sec-fetch-site", "none"),
-            ("sec-fetch-mode", "navigate"),
-            ("sec-fetch-user", "?1"),
-            ("sec-fetch-dest", "document"),
-            ("accept-encoding", ACCEPT_ENCODING),
-            ("accept-language", browser.accept_language),
-            ("priority", "u=0, i"),
-        ]
 
     def challenge_script(self, referer: str) -> Headers:
         """Return the headers of loading the 5-second challenge script (``get_5s_script``)."""
