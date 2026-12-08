@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         CloudflareTurnstile,
         CloudflareTurnstileToken,
     )
+    from ._cloudflare.versions import CloudflareVersions
     from ._datadome import DataDomeChallenge, DataDomeCookie
 
 #: The extra that installs what the DataDome workflow needs.
@@ -29,7 +30,10 @@ _CLOUDFLARE_MODULES = frozenset({"json5", "lkrequest"})
 class AsyncWorkflows(BaseClient):
     """One ``solve_*_workflow`` per extension; see :mod:`ezcapsolver.ext`."""
 
-    __slots__ = ()
+    __slots__ = ("_cloudflare_versions",)
+
+    #: What the Cloudflare workflows asked the service for; set on first use.
+    _cloudflare_versions: CloudflareVersions
 
     async def sync_solve[S](self, task: Task[S]) -> Solved[S]:
         """Run a task synchronously. Implemented by the concrete client."""
@@ -103,10 +107,13 @@ class AsyncWorkflows(BaseClient):
            posts the submission it returns.
 
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
-        endpoint, so a run costs step 1 plus 7 or 8 tasks for a 5-second
-        challenge (step 7 runs only when Cloudflare asks for a click), or plus
-        1 for a JSD challenge. Step 1 is asked on every run. Browser-side
-        requests go through ``challenge.proxy``. Needs the ``cf`` extra.
+        endpoint, so a run costs 7 or 8 tasks for a 5-second challenge (step 7
+        runs only when Cloudflare asks for a click), or 1 for a JSD challenge.
+        Step 1 is asked once per client and its browser kept for later runs. A
+        step answering ``Cloudflare_UA_NOT_SUPPORTED`` means the service has
+        retired that browser: step 1 is asked again and the run starts over
+        once with the new one. Browser-side requests go through
+        ``challenge.proxy``. Needs the ``cf`` extra.
 
         The cookies are tied to the browser in
         :attr:`~ezcapsolver.ext.CloudflareClearance.browser` and to the IP of
@@ -134,7 +141,7 @@ class AsyncWorkflows(BaseClient):
         except ModuleNotFoundError as error:
             _require_cloudflare_extra(error)
             raise
-        return await solve_cloudflare_challenge(self, challenge)
+        return await solve_cloudflare_challenge(self, self._cloudflare_cache(), challenge)
 
     async def solve_cloudflare_turnstile_workflow(
         self, turnstile: CloudflareTurnstile
@@ -147,9 +154,13 @@ class AsyncWorkflows(BaseClient):
         posting what each one names. Step 8 returns the token.
 
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
-        endpoint, so a run costs 6 tasks, or 7 when Cloudflare asks for a
-        click. Steps 1 and 10 are asked on every run. Browser-side requests go
-        through ``turnstile.proxy``. Needs the ``cf`` extra.
+        endpoint, so a run costs 4 tasks, or 5 when Cloudflare asks for a
+        click. Steps 1 and 10 are asked once per client and their answers kept
+        for later runs. A step answering
+        ``Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`` means the service has
+        retired that version: step 10 is asked again and steps 4 to 8 run once
+        more on the new one. Browser-side requests go through
+        ``turnstile.proxy``. Needs the ``cf`` extra.
 
         Submit the token with the headers of
         :attr:`~ezcapsolver.ext.CloudflareTurnstileToken.browser`.
@@ -173,7 +184,21 @@ class AsyncWorkflows(BaseClient):
         except ModuleNotFoundError as error:
             _require_cloudflare_extra(error)
             raise
-        return await solve_cloudflare_turnstile(self, turnstile)
+        return await solve_cloudflare_turnstile(self, self._cloudflare_cache(), turnstile)
+
+    def _cloudflare_cache(self) -> CloudflareVersions:
+        """Return what the Cloudflare workflows asked the service for, created on first use.
+
+        It lives on the client, so steps 1 and 10 are billed once per client
+        rather than once per run.
+        """
+        try:
+            return self._cloudflare_versions
+        except AttributeError:
+            from ._cloudflare.versions import CloudflareVersions
+
+            self._cloudflare_versions = CloudflareVersions()
+            return self._cloudflare_versions
 
 
 def _require_cloudflare_extra(error: ModuleNotFoundError) -> None:
