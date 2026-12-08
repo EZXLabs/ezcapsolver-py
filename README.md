@@ -488,7 +488,7 @@ The service never visits the site here. Each step answers with what to request n
 - Standalone Turnstile runs step 10, then steps 4 to 8, and step 8 returns the token. Step 4 sends `action` and `cdata` together, an empty string for one the widget does not set.
 - A JSD or precursor page takes step 11.
 
-Steps 1 and 10 go stale: when a step reports the UA or Turnstile version unsupported, run the matching one again. The whole Turnstile flow is in [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py).
+Steps 1 and 10 go stale: run step 1 again when a step fails with the error code `Cloudflare_UA_NOT_SUPPORTED`, and step 10 again on `Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`. The whole Turnstile flow is in [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py).
 
 ```python
 from ezcapsolver import CloudflareStep, CloudflareTurnstileScript

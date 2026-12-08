@@ -12,12 +12,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlencode, urljoin
 
 import lkrequest
 
+from ...errors import ApiError
 from ...responses import Solved
 from ...solutions import CloudflareSolution
 from ...tasks import (
@@ -39,6 +41,7 @@ from .models import (
     CloudflareTurnstileToken,
 )
 from .page import PageKind, challenge_token, classify, parse_challenge_page, parse_jsd_params
+from .versions import CloudflareVersions
 
 logger = logging.getLogger("ezcapsolver")
 
@@ -50,6 +53,10 @@ CLICK_THRESHOLD_CHARS = 12_000
 CLICK_DELAY = 1.0
 #: Text of a 5-second page, still there when a submission was not accepted.
 STILL_CHALLENGED = "Just a moment..."
+#: Error code of a step refusing the browser of step 1, which the service has retired.
+UA_NOT_SUPPORTED = "Cloudflare_UA_NOT_SUPPORTED"
+#: Error code of a step refusing the Turnstile version of step 10, which the service has retired.
+TURNSTILE_VERSION_NOT_SUPPORTED = "Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED"
 
 
 class SyncSolver(Protocol):
@@ -89,45 +96,105 @@ class _StandaloneTurnstile:
 
 
 async def solve_cloudflare_challenge(
-    solver: SyncSolver, challenge: CloudflareChallenge
+    solver: SyncSolver, versions: CloudflareVersions, challenge: CloudflareChallenge
 ) -> CloudflareClearance | None:
     """Clear the Cloudflare challenge in front of a page; ``None`` when there is none.
+
+    The browser comes from ``versions``; when a step reports it retired, step 1
+    is asked again and the run starts over once with the new one.
 
     See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_challenge_workflow`.
     """
     site = SiteAddress.parse(challenge.target_url, "target_url")
-    identity = await _identity(solver)
-    session = open_session(identity, challenge.proxy)
+    identity = await versions.browser.get(lambda: _fetch_browser(solver))
     try:
-        return await _clear(solver, Browser(session, identity, challenge.proxy), site)
-    finally:
-        session.close()
+        return await _challenge_run(solver, site, identity, challenge.proxy)
+    except ApiError as error:
+        if error.error_code != UA_NOT_SUPPORTED:
+            raise
+        logger.warning(
+            "the service no longer supports the kept cloudflare browser %r; "
+            "asking step 1 again and retrying the run once: %s",
+            identity.user_agent,
+            error,
+        )
+    identity = await versions.browser.replace(identity, lambda: _fetch_browser(solver))
+    return await _challenge_run(solver, site, identity, challenge.proxy)
 
 
 async def solve_cloudflare_turnstile(
-    solver: SyncSolver, turnstile: CloudflareTurnstile
+    solver: SyncSolver, versions: CloudflareVersions, turnstile: CloudflareTurnstile
 ) -> CloudflareTurnstileToken:
     """Get a token for a standalone Turnstile widget.
+
+    The browser and the Turnstile version come from ``versions``.
 
     See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_turnstile_workflow`.
     """
     site = SiteAddress.parse(turnstile.website_url, "website_url")
-    identity = await _identity(solver)
+    identity = await versions.browser.get(lambda: _fetch_browser(solver))
     session = open_session(identity, turnstile.proxy)
     try:
         browser = Browser(session, identity, turnstile.proxy)
-        version = await _step(solver, CloudflareTask(step=CloudflareStep.TURNSTILE_VERSION))
-        page_url = turnstile_page_url(
-            _required(version.now_version, 10, "now_version"),
-            random_segment(),
-            turnstile.website_key,
-        )
-        widget = _StandaloneTurnstile(turnstile.action, turnstile.cdata)
-        token = await _turnstile(solver, browser, site.website_url, page_url, widget)
+        token = await _turnstile_token(solver, versions, browser, site, turnstile)
     finally:
         session.close()
     logger.info("cloudflare turnstile token issued")
     return CloudflareTurnstileToken(token=token, browser=identity)
+
+
+async def _challenge_run(
+    solver: SyncSolver, site: SiteAddress, identity: CloudflareBrowser, proxy: str | None
+) -> CloudflareClearance | None:
+    """Run the challenge workflow once, presenting ``identity``."""
+    session = open_session(identity, proxy)
+    try:
+        return await _clear(solver, Browser(session, identity, proxy), site)
+    finally:
+        session.close()
+
+
+async def _turnstile_token(
+    solver: SyncSolver,
+    versions: CloudflareVersions,
+    browser: Browser,
+    site: SiteAddress,
+    turnstile: CloudflareTurnstile,
+) -> str:
+    """Work through the widget at the kept Turnstile version and return its token.
+
+    When a step reports that version retired, step 10 is asked again and steps
+    4 to 8 run once more on the new one.
+    """
+    version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
+    try:
+        return await _standalone_turnstile(solver, browser, site, turnstile, version)
+    except ApiError as error:
+        if error.error_code != TURNSTILE_VERSION_NOT_SUPPORTED:
+            raise
+        logger.warning(
+            "the service no longer supports the kept Turnstile version %r; "
+            "asking step 10 again and retrying the widget once: %s",
+            version,
+            error,
+        )
+    version = await versions.turnstile_version.replace(
+        version, lambda: _fetch_turnstile_version(solver)
+    )
+    return await _standalone_turnstile(solver, browser, site, turnstile, version)
+
+
+async def _standalone_turnstile(
+    solver: SyncSolver,
+    browser: Browser,
+    site: SiteAddress,
+    turnstile: CloudflareTurnstile,
+    now_version: str,
+) -> str:
+    """Run steps 4 to 8 on the widget's page at ``now_version`` and return the token."""
+    page_url = turnstile_page_url(now_version, random_segment(), turnstile.website_key)
+    widget = _StandaloneTurnstile(turnstile.action, turnstile.cdata)
+    return await _turnstile(solver, browser, site.website_url, page_url, widget)
 
 
 async def _clear(
@@ -147,10 +214,14 @@ async def _clear(
     return clearance
 
 
-async def _identity(solver: SyncSolver) -> CloudflareBrowser:
-    """Step 1: the browser identity the service supports."""
+async def _fetch_browser(solver: SyncSolver) -> CloudflareBrowser:
+    """Step 1: the browser identity the service supports.
+
+    One without a TLS fingerprint fails here, before it is kept: every run would
+    stop on it before reaching a step that could report it retired.
+    """
     answer = await _step(solver, CloudflareTask(step=CloudflareStep.UA_VERSION))
-    return CloudflareBrowser(
+    identity = CloudflareBrowser(
         user_agent=_required(answer.user_agent, 1, "user_agent"),
         sec_ch_ua=_required(answer.sec_ch_ua, 1, "sec_ch_ua"),
         sec_ch_ua_full_version=_required(
@@ -164,6 +235,20 @@ async def _identity(solver: SyncSolver) -> CloudflareBrowser:
             answer.sec_ch_ua_platform_version, 1, "sec_ch_ua_platform_version"
         ),
     )
+    _tls_preset(identity)
+    logger.info(
+        "cloudflare step 1 named the browser to present; later runs reuse it: %s",
+        identity.user_agent,
+    )
+    return identity
+
+
+async def _fetch_turnstile_version(solver: SyncSolver) -> str:
+    """Step 10: the Turnstile version the service supports."""
+    answer = await _step(solver, CloudflareTask(step=CloudflareStep.TURNSTILE_VERSION))
+    version = _required(answer.now_version, 10, "now_version")
+    logger.info("cloudflare step 10 named the Turnstile version; later runs reuse it: %s", version)
+    return version
 
 
 async def _five_second(
@@ -538,19 +623,30 @@ def open_session(identity: CloudflareBrowser, proxy: str | None) -> lkrequest.Se
     Redirects are never followed: the JSD flow reads the redirect of its script
     itself, and the final 5-second submission reports one as is.
     """
+    client = _tls_preset(identity)()
+    try:
+        return client.session(proxy=proxy, allow_redirects=False)
+    except ValueError as error:
+        raise CloudflareError(f"the proxy is not usable: {scrub(str(error), proxy)}") from None
+
+
+def _tls_preset(identity: CloudflareBrowser) -> Callable[[], lkrequest.Client]:
+    """Return the lkrequest preset with the TLS fingerprint of ``identity``'s Chrome.
+
+    The workflows check it as soon as step 1 answers, so a browser that has none
+    is never kept for later runs.
+    """
     major = chrome_major(identity.user_agent)
     if major is None:
         raise CloudflareError(
             f"step 1 returned a user agent that names no Chrome version: {identity.user_agent!r}"
         )
-    preset = getattr(lkrequest.Client, f"chrome_{major}", None)
+    preset: Callable[[], lkrequest.Client] | None = getattr(
+        lkrequest.Client, f"chrome_{major}", None
+    )
     if preset is None:
         raise CloudflareError(f"no TLS fingerprint for Chrome {major}, which step 1 returned")
-    client: lkrequest.Client = preset()
-    try:
-        return client.session(proxy=proxy, allow_redirects=False)
-    except ValueError as error:
-        raise CloudflareError(f"the proxy is not usable: {scrub(str(error), proxy)}") from None
+    return preset
 
 
 class Browser:

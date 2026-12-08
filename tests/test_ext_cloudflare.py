@@ -7,6 +7,7 @@ fake browser session and a respx-mocked API, so nothing touches the network.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import sys
@@ -17,7 +18,7 @@ import httpx
 import lkrequest
 import pytest
 
-from ezcapsolver import AsyncEzCapSolverClient, EzCaptchaError
+from ezcapsolver import ApiError, AsyncEzCapSolverClient, EzCaptchaError
 from ezcapsolver.ext import (
     CloudflareBrowser,
     CloudflareBrowserRequestError,
@@ -43,6 +44,7 @@ from ezcapsolver.ext._cloudflare.page import (
     parse_challenge_page,
     parse_jsd_params,
 )
+from ezcapsolver.ext._cloudflare.versions import Cached
 
 from .conftest import CLIENT_KEY, SYNC_TASK_URL
 
@@ -377,6 +379,58 @@ class TestHeaders:
         assert scrub("plain failure", "not a url") == "plain failure"
 
 
+class Fetches:
+    """A fetch that counts its runs, yields once, and answers v1, v2, ... in turn."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    async def __call__(self) -> str:
+        self.count += 1
+        await asyncio.sleep(0)
+        return f"v{self.count}"
+
+
+async def failing() -> str:
+    raise CloudflareError("the service is down")
+
+
+class TestCached:
+    async def test_concurrent_first_callers_share_one_fetch(self):
+        cached: Cached[str] = Cached()
+        fetch = Fetches()
+
+        first, second = await asyncio.gather(cached.get(fetch), cached.get(fetch))
+        assert first == second == "v1"
+        assert fetch.count == 1
+
+    async def test_a_failed_fetch_keeps_nothing(self):
+        cached: Cached[str] = Cached()
+
+        with pytest.raises(CloudflareError):
+            await cached.get(failing)
+        assert await cached.get(Fetches()) == "v1"
+
+    async def test_a_retired_answer_is_replaced_once(self):
+        cached: Cached[str] = Cached()
+        fetch = Fetches()
+        retired = await cached.get(fetch)
+
+        first = await cached.replace(retired, fetch)
+        # A second run that met the retired answer too gets the replacement.
+        second = await cached.replace(retired, fetch)
+        assert first == second == await cached.get(fetch) == "v2"
+        assert fetch.count == 2
+
+    async def test_a_failed_replacement_keeps_nothing(self):
+        cached: Cached[str] = Cached()
+        retired = await cached.get(Fetches())
+
+        with pytest.raises(CloudflareError):
+            await cached.replace(retired, failing)
+        assert await cached.get(Fetches()) == "v1"
+
+
 # --------------------------------------------------------------------------
 # The workflows end to end
 # --------------------------------------------------------------------------
@@ -455,15 +509,31 @@ def browser(monkeypatch: pytest.MonkeyPatch) -> FakeSession:
     return session
 
 
-def mock_api(respx_mock: Any, answers: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Answer each step on the synchronous endpoint; return the tasks sent."""
+@dataclass(frozen=True)
+class Refusal:
+    """An error code the synchronous endpoint answers a step with."""
+
+    code: str
+
+
+def mock_api(respx_mock: Any, answers: dict[int, Any]) -> list[dict[str, Any]]:
+    """Answer each step on the synchronous endpoint; return the tasks sent.
+
+    A step may hold a list, served one entry per request, and an entry may be a
+    refusal.
+    """
     sent: list[dict[str, Any]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
         task = json.loads(request.content)["task"]
         sent.append(task)
-        solution = answers[task["step"]]
-        return httpx.Response(200, json={"errorId": 0, "status": "ready", "solution": solution})
+        answer = answers[task["step"]]
+        if isinstance(answer, list):
+            answer = answer.pop(0)
+        if isinstance(answer, Refusal):
+            refusal = {"errorId": 1, "errorCode": answer.code, "errorDescription": "not supported"}
+            return httpx.Response(200, json=refusal)
+        return httpx.Response(200, json={"errorId": 0, "status": "ready", "solution": answer})
 
     respx_mock.post(SYNC_TASK_URL).mock(side_effect=respond)
     return sent
@@ -744,6 +814,46 @@ async def test_a_page_without_a_challenge_costs_only_the_identity_step(respx_moc
 TURNSTILE_PAGE_URL = turnstile_page_url("b", "abc12", "0x4AAA")
 
 
+async def test_a_second_turnstile_run_reuses_steps_1_and_10(respx_mock, browser):
+    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
+    sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
+    widget = CloudflareTurnstile(website_url=f"{SITE}/login", website_key="0x4AAA")
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        for _ in range(2):
+            assert (await client.solve_cloudflare_turnstile_workflow(widget)).token == "tok"
+
+    assert [step["step"] for step in sent] == [1, 10, 4, 5, 6, 8, 4, 5, 6, 8]
+
+
+async def test_a_retired_turnstile_version_is_replaced_and_the_widget_retried_once(
+    respx_mock, browser
+):
+    retired_page = turnstile_page_url("a", "abc12", "0x4AAA")
+    browser.serve("GET", retired_page, FakeResponse(TURNSTILE_PAGE))
+    serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
+    sent = mock_api(
+        respx_mock,
+        {
+            1: IDENTITY,
+            10: [{"now_version": "a"}, {"now_version": "b"}],
+            **turnstile_answers("tok"),
+            4: [Refusal("Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED"), SCRIPT_ANSWER],
+        },
+    )
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        token = await client.solve_cloudflare_turnstile_workflow(
+            CloudflareTurnstile(website_url=f"{SITE}/login", website_key="0x4AAA")
+        )
+
+    assert token == CloudflareTurnstileToken(token="tok", browser=BROWSER)
+    # The retry keeps the browser and asks only step 10 again.
+    assert [step["step"] for step in sent] == [1, 10, 4, 10, 4, 5, 6, 8]
+    assert sent[2]["first_flow_data_5s_turnPageUrl"] == retired_page
+    assert sent[4]["first_flow_data_5s_turnPageUrl"] == TURNSTILE_PAGE_URL
+
+
 async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, browser):
     serve_turnstile(browser, TURNSTILE_PAGE_URL, "big-array-reply")
     sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
@@ -885,17 +995,97 @@ async def test_a_failed_browser_request_never_shows_the_proxy(respx_mock, browse
     assert browser.closed
 
 
-async def test_an_unsupported_chrome_version_stops_before_the_site(respx_mock):
+async def test_an_unsupported_chrome_version_stops_before_the_site_and_is_not_kept(respx_mock):
     # No fake session: the real one must refuse to open.
     ua_99 = UA_157.replace("Chrome/157", "Chrome/99")
     sent = mock_api(respx_mock, {1: {**IDENTITY, "user_agent": ua_99}})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        with pytest.raises(CloudflareError, match="Chrome 99"):
+        # Each run asks step 1 again: keeping the browser would fail every run
+        # before any step could report it retired.
+        for _ in range(2):
+            with pytest.raises(CloudflareError, match="Chrome 99"):
+                await client.solve_cloudflare_challenge_workflow(
+                    CloudflareChallenge(target_url=TARGET_URL)
+                )
+    assert sent == [task(1), task(1)]
+
+
+UA_158 = UA_157.replace("Chrome/157", "Chrome/158")
+#: Step 1's answer once the service has retired Chrome 157.
+IDENTITY_158 = {**IDENTITY, "user_agent": UA_158, "sec_ch_ua_full_version": '"158.0.0.0"'}
+JSD_PAGE = "<html><script>window.__CF$cv$params={r:'ray1'};</script></html>"
+JSD_ANSWER = {"finally_url": f"{SITE}/finally", "encodePayload": "jsd-submission"}
+
+
+def serve_jsd(session: FakeSession) -> None:
+    """Every page and Cloudflare endpoint one JSD run touches."""
+    session.serve("GET", TARGET_URL, FakeResponse(JSD_PAGE))
+    session.serve(
+        "GET",
+        f"{SITE}/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=ray1",
+        FakeResponse(status=302, headers={"location": "/next"}),
+    )
+    session.serve("GET", f"{SITE}/next", FakeResponse("jsd-script"))
+    session.serve("POST", f"{SITE}/finally", FakeResponse("ok"), body="jsd-submission")
+
+
+async def test_later_runs_reuse_the_browser_of_the_first(respx_mock, browser):
+    browser.serve("GET", TARGET_URL, FakeResponse("<html>welcome</html>"))
+    sent = mock_api(respx_mock, {1: IDENTITY})
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        for _ in range(2):
+            assert (
+                await client.solve_cloudflare_challenge_workflow(
+                    CloudflareChallenge(target_url=TARGET_URL)
+                )
+                is None
+            )
+
+    assert sent == [task(1)]
+    assert [request.url for request in browser.requests] == [TARGET_URL, TARGET_URL]
+
+
+async def test_a_retired_browser_is_replaced_and_the_run_retried_once(respx_mock, browser):
+    serve_jsd(browser)
+    sent = mock_api(
+        respx_mock,
+        {
+            1: [IDENTITY, IDENTITY_158],
+            11: [Refusal("Cloudflare_UA_NOT_SUPPORTED"), JSD_ANSWER],
+        },
+    )
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        clearance = await client.solve_cloudflare_challenge_workflow(
+            CloudflareChallenge(target_url=TARGET_URL)
+        )
+
+    assert clearance is not None
+    assert clearance.browser.user_agent == UA_158
+    assert [step["step"] for step in sent] == [1, 11, 1, 11]
+    assert sent[3]["sec_ch_ua_full_version"] == '"158.0.0.0"'
+    # The run starts over from the page with the new browser.
+    assert [request.url for request in browser.requests].count(TARGET_URL) == 2
+    assert dict(browser.requests[-1].headers)["user-agent"] == UA_158
+
+
+async def test_a_browser_refused_again_after_the_retry_fails_the_run(respx_mock, browser):
+    serve_jsd(browser)
+    sent = mock_api(
+        respx_mock,
+        {1: [IDENTITY, IDENTITY_158], 11: Refusal("Cloudflare_UA_NOT_SUPPORTED")},
+    )
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(ApiError) as excinfo:
             await client.solve_cloudflare_challenge_workflow(
                 CloudflareChallenge(target_url=TARGET_URL)
             )
-    assert sent == [task(1)]
+
+    assert excinfo.value.error_code == "Cloudflare_UA_NOT_SUPPORTED"
+    assert [step["step"] for step in sent] == [1, 11, 1, 11]
 
 
 async def test_an_unusable_proxy_is_refused_without_showing_it(respx_mock):

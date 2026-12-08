@@ -487,7 +487,7 @@ print("token =", solved.solution.token)
 - 独立 Turnstile 先走第 10 步，再走第 4 到 8 步，第 8 步返回 token。第 4 步要同时发 `action` 和 `cdata`，组件没设置的传空字符串。
 - JSD 或 precursor 页面走第 11 步。
 
-第 1 步和第 10 步的结果会过期：某一步报 UA 或 Turnstile 版本不受支持时，重跑对应的那一步。完整的 Turnstile 流程见 [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py)。
+第 1 步和第 10 步的结果会过期：某一步报错误码 `Cloudflare_UA_NOT_SUPPORTED` 时重跑第 1 步，报 `Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED` 时重跑第 10 步。完整的 Turnstile 流程见 [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py)。
 
 ```python
 from ezcapsolver import CloudflareStep, CloudflareTurnstileScript
