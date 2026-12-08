@@ -1,9 +1,9 @@
 """The Cloudflare challenge and Turnstile workflows.
 
-This is the only module that touches the network or imports ``lkrequest``; it is
-imported on first use, so ``import ezcapsolver`` works without the extra. Every
-step is a ``CloudFlareTaskProxyless`` task on the synchronous endpoint; between
-steps the browser fetches what the last one named. The order and the parameters
+This is the only module that imports ``lkrequest``; it is imported on first use,
+so ``import ezcapsolver`` works without the extra. Every step is a
+``CloudFlareTaskProxyless`` task on the synchronous endpoint; between steps the
+caller's session fetches what the last one named. The order and the parameters
 follow the reference flow (``cf-demo/CloudFlare.py``).
 """
 
@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import urlencode, urljoin
@@ -32,14 +31,8 @@ from ...tasks import (
 )
 from .._errors import CloudflareBrowserRequestError, CloudflareError
 from .address import SiteAddress, random_segment, turnstile_page_url
-from .browser import Headers, HeaderSets, chrome_major, scrub
-from .models import (
-    CloudflareBrowser,
-    CloudflareChallenge,
-    CloudflareClearance,
-    CloudflareTurnstile,
-    CloudflareTurnstileToken,
-)
+from .browser import Headers, HeaderSets
+from .models import CloudflareBrowser, CloudflareClearance, CloudflareTurnstileToken
 from .page import PageKind, challenge_token, classify, parse_challenge_page, parse_jsd_params
 from .versions import CloudflareVersions
 
@@ -87,71 +80,98 @@ class _StandaloneTurnstile:
     """A standalone widget, whose step 4 carries its ``action`` and ``cdata``.
 
     Attributes:
+        website_key: The widget's site key, its ``data-sitekey``.
         action: The widget's ``action``.
         cdata: The widget's ``cdata``.
     """
 
+    website_key: str
     action: str
     cdata: str
 
 
-async def solve_cloudflare_challenge(
-    solver: SyncSolver, versions: CloudflareVersions, challenge: CloudflareChallenge
-) -> CloudflareClearance | None:
-    """Clear the Cloudflare challenge in front of a page; ``None`` when there is none.
+async def cloudflare_browser(solver: SyncSolver, versions: CloudflareVersions) -> CloudflareBrowser:
+    """Return the browser the workflows present, asking step 1 the first time.
 
-    The browser comes from ``versions``; when a step reports it retired, step 1
-    is asked again and the run starts over once with the new one.
+    See :meth:`ezcapsolver.AsyncEzCapSolverClient.cloudflare_browser`.
+    """
+    return await versions.browser.get(lambda: _fetch_browser(solver))
+
+
+async def solve_cloudflare_challenge(
+    solver: SyncSolver,
+    versions: CloudflareVersions,
+    session: lkrequest.Session,
+    website_url: str,
+    html: str,
+) -> CloudflareClearance | None:
+    """Clear the Cloudflare challenge ``html`` carries; ``None`` when it carries none.
 
     See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_challenge_workflow`.
     """
-    site = SiteAddress.parse(challenge.target_url, "target_url")
-    identity = await versions.browser.get(lambda: _fetch_browser(solver))
+    site = SiteAddress.parse(website_url, "website_url")
+    kind = classify(html)
+    if kind is PageKind.PLAIN:
+        logger.info("cloudflare did not challenge the page")
+        return None
+    identity = await cloudflare_browser(solver, versions)
+    browser = Browser(session, identity)
     try:
-        return await _challenge_run(solver, site, identity, challenge.proxy)
+        if kind is PageKind.FIVE_SECOND:
+            clearance = await _five_second(solver, browser, site, html)
+        else:
+            clearance = await _jsd(solver, browser, site, html, kind)
     except ApiError as error:
-        if error.error_code != UA_NOT_SUPPORTED:
-            raise
-        logger.warning(
-            "the service no longer supports the kept cloudflare browser %r; "
-            "asking step 1 again and retrying the run once: %s",
-            identity.user_agent,
-            error,
-        )
-    identity = await versions.browser.replace(identity, lambda: _fetch_browser(solver))
-    return await _challenge_run(solver, site, identity, challenge.proxy)
+        _forget_retired_browser(versions, identity, error)
+        raise
+    logger.info("cloudflare challenge passed, cookies=%d", len(clearance.cookies))
+    return clearance
 
 
 async def solve_cloudflare_turnstile(
-    solver: SyncSolver, versions: CloudflareVersions, turnstile: CloudflareTurnstile
+    solver: SyncSolver,
+    versions: CloudflareVersions,
+    session: lkrequest.Session,
+    website_url: str,
+    website_key: str,
+    *,
+    action: str,
+    cdata: str,
 ) -> CloudflareTurnstileToken:
-    """Get a token for a standalone Turnstile widget.
-
-    The browser and the Turnstile version come from ``versions``.
+    """Get a token for the standalone Turnstile widget ``website_key`` names.
 
     See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_turnstile_workflow`.
     """
-    site = SiteAddress.parse(turnstile.website_url, "website_url")
-    identity = await versions.browser.get(lambda: _fetch_browser(solver))
-    session = open_session(identity, turnstile.proxy)
+    site = SiteAddress.parse(website_url, "website_url")
+    identity = await cloudflare_browser(solver, versions)
+    browser = Browser(session, identity)
+    widget = _StandaloneTurnstile(website_key, action, cdata)
     try:
-        browser = Browser(session, identity, turnstile.proxy)
-        token = await _turnstile_token(solver, versions, browser, site, turnstile)
-    finally:
-        session.close()
+        token = await _turnstile_token(solver, versions, browser, site, widget)
+    except ApiError as error:
+        _forget_retired_browser(versions, identity, error)
+        raise
     logger.info("cloudflare turnstile token issued")
     return CloudflareTurnstileToken(token=token, browser=identity)
 
 
-async def _challenge_run(
-    solver: SyncSolver, site: SiteAddress, identity: CloudflareBrowser, proxy: str | None
-) -> CloudflareClearance | None:
-    """Run the challenge workflow once, presenting ``identity``."""
-    session = open_session(identity, proxy)
-    try:
-        return await _clear(solver, Browser(session, identity, proxy), site)
-    finally:
-        session.close()
+def _forget_retired_browser(
+    versions: CloudflareVersions, identity: CloudflareBrowser, error: ApiError
+) -> None:
+    """Drop ``identity`` when ``error`` reports it retired.
+
+    The session belongs to the caller, so only the caller can start over with a
+    new browser; the next ``cloudflare_browser()`` asks step 1 for one.
+    """
+    if error.error_code != UA_NOT_SUPPORTED:
+        return
+    versions.browser.discard(identity)
+    logger.warning(
+        "the service no longer supports the cloudflare browser %r; "
+        "the next cloudflare_browser() asks step 1 for a new one: %s",
+        identity.user_agent,
+        error,
+    )
 
 
 async def _turnstile_token(
@@ -159,16 +179,16 @@ async def _turnstile_token(
     versions: CloudflareVersions,
     browser: Browser,
     site: SiteAddress,
-    turnstile: CloudflareTurnstile,
+    widget: _StandaloneTurnstile,
 ) -> str:
     """Work through the widget at the kept Turnstile version and return its token.
 
     When a step reports that version retired, step 10 is asked again and steps
-    4 to 8 run once more on the new one.
+    4 to 8 run once more on the new one, in the same session.
     """
     version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
     try:
-        return await _standalone_turnstile(solver, browser, site, turnstile, version)
+        return await _standalone_turnstile(solver, browser, site, widget, version)
     except ApiError as error:
         if error.error_code != TURNSTILE_VERSION_NOT_SUPPORTED:
             raise
@@ -178,48 +198,25 @@ async def _turnstile_token(
             version,
             error,
         )
-    version = await versions.turnstile_version.replace(
-        version, lambda: _fetch_turnstile_version(solver)
-    )
-    return await _standalone_turnstile(solver, browser, site, turnstile, version)
+    versions.turnstile_version.discard(version)
+    version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
+    return await _standalone_turnstile(solver, browser, site, widget, version)
 
 
 async def _standalone_turnstile(
     solver: SyncSolver,
     browser: Browser,
     site: SiteAddress,
-    turnstile: CloudflareTurnstile,
+    widget: _StandaloneTurnstile,
     now_version: str,
 ) -> str:
     """Run steps 4 to 8 on the widget's page at ``now_version`` and return the token."""
-    page_url = turnstile_page_url(now_version, random_segment(), turnstile.website_key)
-    widget = _StandaloneTurnstile(turnstile.action, turnstile.cdata)
+    page_url = turnstile_page_url(now_version, random_segment(), widget.website_key)
     return await _turnstile(solver, browser, site.website_url, page_url, widget)
 
 
-async def _clear(
-    solver: SyncSolver, browser: Browser, site: SiteAddress
-) -> CloudflareClearance | None:
-    """Fetch the target page and clear the challenge it carries."""
-    page = _text(await browser.get(site.website_url, browser.headers.navigation()))
-    kind = classify(page)
-    if kind is PageKind.PLAIN:
-        logger.info("cloudflare did not challenge the target page")
-        return None
-    if kind is PageKind.FIVE_SECOND:
-        clearance = await _five_second(solver, browser, site, page)
-    else:
-        clearance = await _jsd(solver, browser, site, page, kind)
-    logger.info("cloudflare challenge passed, cookies=%d", len(clearance.cookies))
-    return clearance
-
-
 async def _fetch_browser(solver: SyncSolver) -> CloudflareBrowser:
-    """Step 1: the browser identity the service supports.
-
-    One without a TLS fingerprint fails here, before it is kept: every run would
-    stop on it before reaching a step that could report it retired.
-    """
+    """Step 1: the browser identity the service supports."""
     answer = await _step(solver, CloudflareTask(step=CloudflareStep.UA_VERSION))
     identity = CloudflareBrowser(
         user_agent=_required(answer.user_agent, 1, "user_agent"),
@@ -235,7 +232,6 @@ async def _fetch_browser(solver: SyncSolver) -> CloudflareBrowser:
             answer.sec_ch_ua_platform_version, 1, "sec_ch_ua_platform_version"
         ),
     )
-    _tls_preset(identity)
     logger.info(
         "cloudflare step 1 named the browser to present; later runs reuse it: %s",
         identity.user_agent,
@@ -617,54 +613,19 @@ async def _step(solver: SyncSolver, task: CloudflareTask) -> CloudflareSolution:
     return (await solver.sync_solve(task)).solution
 
 
-def open_session(identity: CloudflareBrowser, proxy: str | None) -> lkrequest.Session:
-    """Open the cookie-keeping session, with the TLS fingerprint of step 1's Chrome.
-
-    Redirects are never followed: the JSD flow reads the redirect of its script
-    itself, and the final 5-second submission reports one as is.
-    """
-    client = _tls_preset(identity)()
-    try:
-        return client.session(proxy=proxy, allow_redirects=False)
-    except ValueError as error:
-        raise CloudflareError(f"the proxy is not usable: {scrub(str(error), proxy)}") from None
-
-
-def _tls_preset(identity: CloudflareBrowser) -> Callable[[], lkrequest.Client]:
-    """Return the lkrequest preset with the TLS fingerprint of ``identity``'s Chrome.
-
-    The workflows check it as soon as step 1 answers, so a browser that has none
-    is never kept for later runs.
-    """
-    major = chrome_major(identity.user_agent)
-    if major is None:
-        raise CloudflareError(
-            f"step 1 returned a user agent that names no Chrome version: {identity.user_agent!r}"
-        )
-    preset: Callable[[], lkrequest.Client] | None = getattr(
-        lkrequest.Client, f"chrome_{major}", None
-    )
-    if preset is None:
-        raise CloudflareError(f"no TLS fingerprint for Chrome {major}, which step 1 returned")
-    return preset
-
-
 class Browser:
-    """Browser side of a run: one cookie-keeping session and the identity it presents.
+    """Browser side of a run: the caller's session and the identity it presents.
 
     Attributes:
         identity: The browser every request presents.
         headers: The header sets of that browser.
     """
 
-    __slots__ = ("_proxy", "_session", "headers", "identity")
+    __slots__ = ("_session", "headers", "identity")
 
-    def __init__(
-        self, session: lkrequest.Session, identity: CloudflareBrowser, proxy: str | None
-    ) -> None:
-        """Wrap an open session; ``proxy`` is kept only to scrub it out of errors."""
+    def __init__(self, session: lkrequest.Session, identity: CloudflareBrowser) -> None:
+        """Send through ``session``, which stays open: it belongs to the caller."""
         self._session = session
-        self._proxy = proxy
         self.identity = identity
         self.headers = HeaderSets(identity)
 
@@ -688,9 +649,7 @@ class Browser:
 
         The Chrome preset carries a header order of its own, which would move
         every header it does not know to the end, so each request names its
-        order. A failure is raised with the proxy credentials scrubbed out of
-        its message, and outside the ``except`` block, so it carries neither the
-        transport error nor its context.
+        order. A failure is raised with the transport error as its cause.
         """
         method = "GET" if body is None else "POST"
         order = [name for name, _ in headers]
@@ -707,8 +666,7 @@ class Browser:
                 timeout=BROWSER_REQUEST_TIMEOUT,
             )
         except lkrequest.RequestError as error:
-            failure = scrub(f"{method} {url} failed: {error}", self._proxy)
-        raise CloudflareBrowserRequestError(failure)
+            raise CloudflareBrowserRequestError(f"{method} {url} failed: {error}") from error
 
 
 def _text(response: lkrequest.Response) -> str:

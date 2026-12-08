@@ -35,16 +35,14 @@ class DataDomeBlockedError(DataDomeError):
 class CloudflareError(EzCaptchaError):
     """A Cloudflare workflow could not be completed.
 
-    The message names what failed: an unusable input, a browser step 1 returned
-    without a TLS fingerprint, a page or a step answer missing what the next step
-    needs, or a submission Cloudflare did not accept.
+    The message names what failed: an unusable address, a page or a step answer
+    missing what the next step needs, or a submission Cloudflare did not accept.
     """
 
 
 class CloudflareBrowserRequestError(EzCaptchaError):
     """A request of a Cloudflare workflow to the protected site or to Cloudflare failed.
 
-    These requests do not go to the EzCaptchaSolver API. The message never
-    carries proxy credentials, and the transport failure is not chained, since
-    its own message could.
+    These requests go through the caller's session, not to the EzCaptchaSolver
+    API. The transport failure is chained as ``__cause__``.
     """

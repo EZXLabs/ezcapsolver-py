@@ -8,14 +8,11 @@ from .._base import BaseClient
 from ..errors import EzCaptchaError
 
 if TYPE_CHECKING:
+    import lkrequest
+
     from ..responses import Solved
     from ..tasks import Task
-    from ._cloudflare import (
-        CloudflareChallenge,
-        CloudflareClearance,
-        CloudflareTurnstile,
-        CloudflareTurnstileToken,
-    )
+    from ._cloudflare import CloudflareBrowser, CloudflareClearance, CloudflareTurnstileToken
     from ._cloudflare.versions import CloudflareVersions
     from ._datadome import DataDomeChallenge, DataDomeCookie
 
@@ -89,50 +86,75 @@ class AsyncWorkflows(BaseClient):
             ) from error
         return await solve_data_dome(self, challenge)
 
+    async def cloudflare_browser(self) -> CloudflareBrowser:
+        """Return the browser the Cloudflare workflows present, asking step 1 the first time.
+
+        Step 1 runs once per client; later calls return the same browser until a
+        workflow reports it retired. Fetch the page with these headers, through
+        a session whose TLS fingerprint is that of the same Chrome version.
+        Needs the ``cf`` extra.
+
+        Returns:
+            The User-Agent and Client Hints to present.
+
+        Raises:
+            CloudflareError: Step 1 answered without a field of the browser; it
+                is not kept, so the next call asks again.
+            EzCaptchaError: The ``cf`` extra is not installed, or the API call
+                failed as it would from ``sync_solve``.
+        """
+        try:
+            from ._cloudflare.workflow import cloudflare_browser
+        except ModuleNotFoundError as error:
+            _require_cloudflare_extra(error)
+            raise
+        return await cloudflare_browser(self, self._cloudflare_cache())
+
     async def solve_cloudflare_challenge_workflow(
-        self, challenge: CloudflareChallenge
+        self, session: lkrequest.Session, website_url: str, html: str
     ) -> CloudflareClearance | None:
-        """Clear the Cloudflare challenge in front of a page and return its cookies.
+        """Clear the Cloudflare challenge on a page you fetched, through your session.
 
-        Only the page address is needed; the whole flow runs inside this call:
+        Prepare the session and the page first:
 
-        1. Step 1 names the browser to present: its headers go on every
-           browser-side request, and its Chrome version picks the TLS
-           fingerprint.
-        2. The target page is fetched. A page without a 5-second or JSD
-           challenge ends the run and returns ``None``.
-        3. A 5-second challenge runs steps 2 to 9, fetching and posting what
-           each step names, then submits the final form back to the page.
-        4. A JSD or precursor challenge loads its script and runs step 11, then
-           posts the submission it returns.
+        1. :meth:`cloudflare_browser` names the browser to present.
+        2. Open ``session`` from your own lkrequest client, with the TLS
+           fingerprint of that browser's Chrome version, through your proxy and
+           with redirects off (``allow_redirects=False``): the flows read some
+           of them themselves.
+        3. Fetch the page through ``session``, sending that browser's headers.
+
+        A page without a 5-second or JSD challenge returns ``None`` at once. A
+        5-second challenge runs steps 2 to 9, fetching and posting what each
+        step names, then submits the final form back to the page; a JSD or
+        precursor challenge loads its script, runs step 11 and posts what it
+        returns. Every request goes through ``session``, which stays open, so
+        the cookies Cloudflare issues land in it: keep using it for the site.
 
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
         endpoint, so a run costs 7 or 8 tasks for a 5-second challenge (step 7
         runs only when Cloudflare asks for a click), or 1 for a JSD challenge.
-        Step 1 is asked once per client and its browser kept for later runs. A
-        step answering ``Cloudflare_UA_NOT_SUPPORTED`` means the service has
-        retired that browser: step 1 is asked again and the run starts over
-        once with the new one. Browser-side requests go through
-        ``challenge.proxy``. Needs the ``cf`` extra.
-
-        The cookies are tied to the browser in
-        :attr:`~ezcapsolver.ext.CloudflareClearance.browser` and to the IP of
-        the proxy: keep using both on the requests that carry them.
+        A step answering ``Cloudflare_UA_NOT_SUPPORTED`` means the service has
+        retired the browser: the error is raised, and the next
+        :meth:`cloudflare_browser` asks step 1 for a new one. Open a session for
+        it, fetch the page again and call this again. Needs the ``cf`` extra.
 
         Args:
-            challenge: The page, and the proxy to reach it through.
+            session: The lkrequest session to send every request through.
+            website_url: Address of the page.
+            html: The page, as ``session`` fetched it.
 
         Returns:
             The cookies and the browser that cleared the challenge, or ``None``
             when the page carries no challenge.
 
         Raises:
-            CloudflareError: The flow cannot go on: an unusable ``target_url``
-                or ``proxy``, a browser step 1 returned without a TLS
-                fingerprint, a page or a step answer missing what the next step
-                needs, or a submission Cloudflare did not accept.
-            CloudflareBrowserRequestError: A request to the protected site or to
-                Cloudflare failed.
+            CloudflareError: The flow cannot go on: an unusable
+                ``website_url``, a page or a step answer missing what the next
+                step needs, or a submission Cloudflare did not accept.
+            CloudflareBrowserRequestError: A request through ``session``
+                failed.
+            ApiError: A step failed, as with ``Cloudflare_UA_NOT_SUPPORTED``.
             EzCaptchaError: The ``cf`` extra is not installed, or an API call
                 failed as it would from ``sync_solve``.
         """
@@ -141,17 +163,25 @@ class AsyncWorkflows(BaseClient):
         except ModuleNotFoundError as error:
             _require_cloudflare_extra(error)
             raise
-        return await solve_cloudflare_challenge(self, self._cloudflare_cache(), challenge)
+        return await solve_cloudflare_challenge(
+            self, self._cloudflare_cache(), session, website_url, html
+        )
 
     async def solve_cloudflare_turnstile_workflow(
-        self, turnstile: CloudflareTurnstile
+        self,
+        session: lkrequest.Session,
+        website_url: str,
+        website_key: str,
+        *,
+        action: str = "",
+        cdata: str = "",
     ) -> CloudflareTurnstileToken:
-        """Get a token for a standalone Cloudflare Turnstile widget.
+        """Get a token for a standalone Cloudflare Turnstile widget, through your session.
 
-        The whole flow runs inside this call: step 1 names the browser to
-        present, step 10 the Turnstile version the widget's page address is
-        built from, and steps 4 to 8 work through the widget, loading and
-        posting what each one names. Step 8 returns the token.
+        Open ``session`` as for :meth:`solve_cloudflare_challenge_workflow`.
+        Step 10 names the Turnstile version the widget's page address is built
+        from, and steps 4 to 8 work through the widget, loading and posting
+        what each one names through ``session``. Step 8 returns the token.
 
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
         endpoint, so a run costs 4 tasks, or 5 when Cloudflare asks for a
@@ -159,23 +189,31 @@ class AsyncWorkflows(BaseClient):
         for later runs. A step answering
         ``Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`` means the service has
         retired that version: step 10 is asked again and steps 4 to 8 run once
-        more on the new one. Browser-side requests go through
-        ``turnstile.proxy``. Needs the ``cf`` extra.
+        more on the new one. A step answering ``Cloudflare_UA_NOT_SUPPORTED``
+        is raised as it is with :meth:`solve_cloudflare_challenge_workflow`,
+        and the next :meth:`cloudflare_browser` asks step 1 for a new browser.
+        Needs the ``cf`` extra.
 
         Submit the token with the headers of
         :attr:`~ezcapsolver.ext.CloudflareTurnstileToken.browser`.
 
         Args:
-            turnstile: The widget, and the proxy to reach Cloudflare through.
+            session: The lkrequest session to send every request through.
+            website_url: Page the widget sits on.
+            website_key: The widget's site key, its ``data-sitekey``.
+            action: The widget's ``action``; empty when it sets none.
+            cdata: The widget's ``cdata``; empty when it sets none.
 
         Returns:
             The token, and the browser it was produced for.
 
         Raises:
-            CloudflareError: The flow cannot go on: an unusable ``website_url``
-                or ``proxy``, a browser step 1 returned without a TLS
-                fingerprint, or a step answer missing what the next step needs.
-            CloudflareBrowserRequestError: A request to Cloudflare failed.
+            CloudflareError: The flow cannot go on: an unusable
+                ``website_url``, or a step answer missing what the next step
+                needs.
+            CloudflareBrowserRequestError: A request through ``session``
+                failed.
+            ApiError: A step failed, as with ``Cloudflare_UA_NOT_SUPPORTED``.
             EzCaptchaError: The ``cf`` extra is not installed, or an API call
                 failed as it would from ``sync_solve``.
         """
@@ -184,7 +222,15 @@ class AsyncWorkflows(BaseClient):
         except ModuleNotFoundError as error:
             _require_cloudflare_extra(error)
             raise
-        return await solve_cloudflare_turnstile(self, self._cloudflare_cache(), turnstile)
+        return await solve_cloudflare_turnstile(
+            self,
+            self._cloudflare_cache(),
+            session,
+            website_url,
+            website_key,
+            action=action,
+            cdata=cdata,
+        )
 
     def _cloudflare_cache(self) -> CloudflareVersions:
         """Return what the Cloudflare workflows asked the service for, created on first use.
