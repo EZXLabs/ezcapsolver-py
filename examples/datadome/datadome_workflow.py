@@ -2,7 +2,7 @@
 
 Task type: ``DataDomeTaskProxyless`` (steps one to three, run inside the call)
 
-Needs the ``datadome`` extra: ``pip install 'ezcapsolver-py[datadome]'``.
+Needs the ``dd`` extra: ``pip install 'ezcapsolver-py[dd]'``.
 
 The call fetches the page, locates and loads the challenge, reads its script,
 asks the service for the answer, and submits it. Browser-side requests go

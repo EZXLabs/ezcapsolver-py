@@ -12,7 +12,7 @@ dependencies the task API does not:
 =============  ===================================================================
 Extra          Workflow
 =============  ===================================================================
-``datadome``   :meth:`AsyncEzCapSolverClient.solve_data_dome_workflow
+``dd``         :meth:`AsyncEzCapSolverClient.solve_data_dome_workflow
                <ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_workflow>`
 =============  ===================================================================
 

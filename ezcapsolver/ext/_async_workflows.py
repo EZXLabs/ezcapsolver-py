@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from ._datadome import DataDomeChallenge, DataDomeCookie
 
 #: The extra that installs what the DataDome workflow needs.
-_DATADOME_EXTRA = "ezcapsolver-py[datadome]"
+_DATADOME_EXTRA = "ezcapsolver-py[dd]"
 
 
 class AsyncWorkflows(BaseClient):
@@ -46,7 +46,7 @@ class AsyncWorkflows(BaseClient):
         Steps one to three are ``DataDomeTaskProxyless`` tasks on the synchronous
         endpoint, so a challenged page costs three tasks. Browser-side requests
         go through ``challenge.proxy`` with the Chrome TLS fingerprint of
-        ``challenge.user_agent``. Needs the ``datadome`` extra.
+        ``challenge.user_agent``. Needs the ``dd`` extra.
 
         Args:
             challenge: The page, and the browser identity to clear it with.
@@ -62,8 +62,8 @@ class AsyncWorkflows(BaseClient):
                 submission DataDome did not accept.
             BrowserRequestError: A request to the protected site or to DataDome
                 failed.
-            EzCaptchaError: The ``datadome`` extra is not installed, or an API
-                call failed as it would from ``sync_solve``.
+            EzCaptchaError: The ``dd`` extra is not installed, or an API call
+                failed as it would from ``sync_solve``.
         """
         try:
             from ._datadome.workflow import solve_data_dome
