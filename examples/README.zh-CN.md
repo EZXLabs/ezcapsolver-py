@@ -61,6 +61,7 @@ python examples/recaptcha_v2/recaptcha_v2_task_proxyless.py
 | --- | --- | --- |
 | [`cloudflare_5s_task.py`](cloudflare/cloudflare_5s_task.py) | `CloudFlare5STask` | 必须带代理；含状态重放 |
 | [`cloudflare_turnstile_task.py`](cloudflare/cloudflare_turnstile_task.py) | `CloudFlareTurnstileTask` | |
+| [`cloudflare_task_proxyless.py`](cloudflare/cloudflare_task_proxyless.py) | `CloudFlareTaskProxyless` | 分步跑 Turnstile，无代理 |
 
 ## Akamai
 

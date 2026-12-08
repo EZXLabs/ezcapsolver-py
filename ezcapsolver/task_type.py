@@ -64,6 +64,7 @@ class TaskType(StrEnum):
     TLS_TASK = "TlsTask"
     CLOUDFLARE_5S_TASK = "CloudFlare5STask"
     CLOUDFLARE_TURNSTILE_TASK = "CloudFlareTurnstileTask"
+    CLOUDFLARE_TASK_PROXYLESS = "CloudFlareTaskProxyless"
     DATADOME_TASK_PROXYLESS = "DataDomeTaskProxyless"
     DATADOME_TAGS_TASK_PROXYLESS = "DataDomeTagsTaskProxyless"
     INCAPSULA_TASK_PROXYLESS = "IncapsulaTaskProxyless"

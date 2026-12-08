@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 
 import pytest
 
@@ -13,6 +14,12 @@ from ezcapsolver import (
     AkamaiWebTask,
     Cloudflare5sSolution,
     Cloudflare5sTask,
+    CloudflareJsdPage,
+    CloudflareMainBody,
+    CloudflareSolution,
+    CloudflareStep,
+    CloudflareTask,
+    CloudflareTurnstileScript,
     CloudflareTurnstileTask,
     DataDomeSolution,
     DataDomeStep,
@@ -162,6 +169,74 @@ class TestTaskWireMapping:
         wire = DataDomeTask(step=DataDomeStep.TWO, hash="js-hash").to_dict()
         assert wire == {"step": "2", "image": "", "hash": "js-hash"}
 
+    def test_cloudflare_steps_go_out_as_integers(self):
+        # Unlike DataDome's, these steps are JSON numbers, and an unnamed one still goes out.
+        assert [int(step) for step in CloudflareStep] == list(range(1, 12))
+        assert json.dumps(CloudflareTask(step=CloudflareStep.UA_VERSION).to_dict()) == '{"step": 1}'
+        assert CloudflareTask(step=12).to_dict() == {"step": 12}
+
+    def test_a_standalone_turnstile_sends_action_and_cdata_even_when_empty(self):
+        wire = CloudflareTask(
+            step=CloudflareStep.TURNSTILE_SCRIPT,
+            website_url="https://example.com/",
+            turnstile_page="cGFnZQ==",
+            first_flow_data_5s_turn_page_url="https://challenges.cloudflare.com/x",
+            action="login",
+            cdata="",
+        ).to_dict()
+        assert wire == {
+            "step": 4,
+            "websiteURL": "https://example.com/",
+            "turnstile_page": "cGFnZQ==",
+            "first_flow_data_5s_turnPageUrl": "https://challenges.cloudflare.com/x",
+            "action": "login",
+            "cdata": "",
+        }
+
+    def test_cloudflare_nested_models_keep_their_wire_names(self):
+        main_body = CloudflareMainBody(
+            payload="cGF5bG9hZA==",
+            url="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",
+            c_h="ch",
+            c_upmd_tk="/?__cf_chl_tk=tk",
+            concat_history_replace_state="https://example.com/?__cf_chl_rt_tk=rt",
+        )
+        script = CloudflareTurnstileScript(
+            payload={"s": 4},
+            second_flow_url="https://challenges.cloudflare.com/flow",
+            turnstile_ch="ts-ch",
+            encode_payload="enc",
+        )
+        jsd_page = CloudflareJsdPage(params_r="ray", script_text="c2NyaXB0")
+        wire = CloudflareTask(
+            step=CloudflareStep.TURNSTILE_FIRST_FLOW,
+            main_body=main_body,
+            turnstile_script=script,
+            jsd_page=jsd_page,
+            is_precursor=False,
+        ).to_dict()
+        assert wire["main_body"] == {
+            "payload": "cGF5bG9hZA==",
+            "url": "/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",
+            "cH": "ch",
+            "cUPMDTk": "/?__cf_chl_tk=tk",
+            "concat_historyReplaceState": "https://example.com/?__cf_chl_rt_tk=rt",
+        }
+        assert wire["turnstile_script"] == {
+            "payload": {"s": 4},
+            "second_flow_url": "https://challenges.cloudflare.com/flow",
+            "TurnstilecH": "ts-ch",
+            "encodePayload": "enc",
+        }
+        # t and api go out even unset: an empty t and a false api are what the page held.
+        assert wire["jsd_page"] == {
+            "params_r": "ray",
+            "params_t": "",
+            "params_api": False,
+            "script_text": "c2NyaXB0",
+        }
+        assert wire["is_precursor"] is False
+
     def test_the_first_akamai_round_needs_no_cookies_or_script(self):
         # Round 0 runs before the site has issued _abck or bm_sz, and the contract
         # marks all three optional with an empty-string default. Requiring them
@@ -179,7 +254,7 @@ class TestTaskWireMapping:
 
 class TestTaskMetadata:
     def test_a_task_knows_its_own_type_mode_and_solution(self):
-        # task_type and solution_type let solve() handle all 23 types without separate
+        # task_type and solution_type let solve() handle all 24 types without separate
         # branches; mode only records what the service documents.
         task = ReCaptchaV2Task(website_url="u", website_key="k")
         assert task.task_type is TaskType.RECAPTCHA_V2_TASK_PROXYLESS
@@ -295,6 +370,56 @@ class TestSolutionDecoding:
         assert step3.submit_after_ms == 1500
         # Declared fields decode into attributes, not into extra.
         assert step3.extra == {}
+
+    def test_cloudflare_uses_one_model_for_every_step(self):
+        browser = CloudflareSolution.from_dict(
+            {"user_agent": "UA", "sec_ch_ua": "ch-ua", "accept_language": "en-US"}
+        )
+        assert (browser.user_agent, browser.sec_ch_ua) == ("UA", "ch-ua")
+        assert browser.now_version is None
+        probes = CloudflareSolution.from_dict(
+            {
+                "payload": {"s": 5},
+                "token_url": "https://t",
+                "status_url": "https://s",
+                "socket": True,
+                "png_url": "https://p",
+                "newField": 1,
+            }
+        )
+        assert probes.payload == {"s": 5}
+        assert (probes.token_url, probes.status_url, probes.png_url) == (
+            "https://t",
+            "https://s",
+            "https://p",
+        )
+        assert probes.socket is True
+        assert probes.extra == {"newField": 1}
+        assert CloudflareSolution.from_dict({"turnPageUrl": "https://f"}).turn_page_url == (
+            "https://f"
+        )
+        jsd = CloudflareSolution.from_dict({"finally_url": "https://j", "encodePayload": "e"})
+        assert (jsd.finally_url, jsd.encode_payload) == ("https://j", "e")
+
+    def test_the_turnstile_script_is_read_out_of_step_four(self):
+        answer = CloudflareSolution.from_dict(
+            {
+                "payload": {"s": 4},
+                "second_flow_url": "https://flow",
+                "TurnstilecH": "ts-ch",
+                "encodePayload": "enc",
+            }
+        )
+        assert CloudflareTurnstileScript.from_solution(answer) == CloudflareTurnstileScript(
+            payload={"s": 4},
+            second_flow_url="https://flow",
+            turnstile_ch="ts-ch",
+            encode_payload="enc",
+        )
+        incomplete = CloudflareSolution.from_dict({"payload": {"s": 4}, "encodePayload": "enc"})
+        with pytest.raises(SolutionDecodeError, match="second_flow_url, turnstile_ch") as excinfo:
+            CloudflareTurnstileScript.from_solution(incomplete)
+        assert excinfo.value.raw == {"payload": {"s": 4}, "encodePayload": "enc"}
 
     def test_a_missing_required_field_raises_with_the_raw_value(self):
         with pytest.raises(SolutionDecodeError) as excinfo:

@@ -72,6 +72,7 @@ A captcha type can support both forms at once, and almost every type supports th
 | :-: | :---: | :-: | --- |
 | `CloudFlare5STask` | async | [Example](#task-cloudflare5stask) | [Cloudflare 5s Challenge](https://ezxlabs.com/products/cloudflare-5s); **requires** a `proxy` and returns browser state, not a token |
 | `CloudFlareTurnstileTask` | async | [Example](#task-cloudflareturnstiletask) | [Cloudflare Turnstile](https://ezxlabs.com/products/cloudflare-turnstile); returns a token |
+| `CloudFlareTaskProxyless` | sync | [Example](#task-cloudflaretaskproxyless) | Proxyless and multi-step: the 5-second challenge, standalone Turnstile and JSD, selected by `step`; your own client sends every request to the site |
 
 ### [Akamai](https://ezxlabs.com/products/akamai)
 
@@ -475,6 +476,41 @@ solved = client.solve_cloudflare_turnstile_task(
 )
 
 print("token =", solved.solution.token)
+```
+
+<a id="task-cloudflaretaskproxyless"></a>
+
+#### CloudFlareTaskProxyless
+
+The service never visits the site here. Each step answers with what to request next, your own client sends that request, and its reply goes into a following step. Send those requests with the headers step 1 returns, from a client whose TLS fingerprint matches that browser. All steps share `CloudflareTask` and are selected by `step`, which is required:
+
+- The 5-second challenge runs steps 2 to 9, step 7 only when the reply to step 6's payload is at least 12 000 characters long.
+- Standalone Turnstile runs step 10, then steps 4 to 8, and step 8 returns the token. Step 4 sends `action` and `cdata` together, an empty string for one the widget does not set.
+- A JSD or precursor page takes step 11.
+
+Steps 1 and 10 go stale: when a step reports the UA or Turnstile version unsupported, run the matching one again. The whole Turnstile flow is in [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py).
+
+```python
+from ezcapsolver import CloudflareStep, CloudflareTurnstileScript
+
+# Step one: the browser every request to the site has to present.
+browser = client.sync_solve_cloudflare_task_proxyless(CloudflareStep.UA_VERSION).solution
+print("user agent =", browser.user_agent)
+
+# Standalone Turnstile, step four: the page loaded from `page_url`.
+solution = client.sync_solve_cloudflare_task_proxyless(
+    CloudflareStep.TURNSTILE_SCRIPT,
+    website_url="https://example.com/",
+    turnstile_page=page_b64,
+    first_flow_data_5s_turn_page_url=page_url,
+    action="login",
+    cdata="",
+).solution
+
+# Post `encode_payload` to `second_flow_url`, then send the reply to step five
+# along with the whole script.
+script = CloudflareTurnstileScript.from_solution(solution)
+print("post to", script.second_flow_url)
 ```
 
 ### Akamai

@@ -18,6 +18,7 @@ from ezcapsolver import (
     ApiError,
     AsyncEzCapSolverClient,
     ClientConfig,
+    CloudflareStep,
     EzCapSolverClient,
     EzCaptchaError,
     PollingConfig,
@@ -177,6 +178,30 @@ class TestSynchronousTasks:
         )
         solved = await aclient.sync_solve(akamai())
         assert solved.solution.payload == "p"
+
+    def test_a_cloudflare_step_goes_out_as_a_number(self, client, respx_mock):
+        route = respx_mock.post(SYNC_TASK_URL).mock(
+            return_value=httpx.Response(
+                200, json={"errorId": 0, "status": "ready", "solution": {"now_version": "b"}}
+            )
+        )
+        solved = client.sync_solve_cloudflare_task_proxyless(CloudflareStep.TURNSTILE_VERSION)
+        task = json.loads(route.calls[0].request.content)["task"]
+        assert task == {"type": "CloudFlareTaskProxyless", "step": 10}
+        assert solved.solution.now_version == "b"
+
+    async def test_the_async_client_sends_a_cloudflare_step_as_a_number(self, aclient, respx_mock):
+        route = respx_mock.post(SYNC_TASK_URL).mock(
+            return_value=httpx.Response(
+                200, json={"errorId": 0, "status": "ready", "solution": {"now_version": "b"}}
+            )
+        )
+        solved = await aclient.sync_solve_cloudflare_task_proxyless(
+            CloudflareStep.TURNSTILE_VERSION
+        )
+        task = json.loads(route.calls[0].request.content)["task"]
+        assert task == {"type": "CloudFlareTaskProxyless", "step": 10}
+        assert solved.solution.now_version == "b"
 
     def test_the_assigned_task_id_survives(self, client, respx_mock):
         # The synchronous endpoint assigns and returns a taskId. Dropping it

@@ -40,6 +40,7 @@ SHORTCUTS = {
     "solve_hcaptcha_classification": "HCaptchaClassification",
     "solve_cloudflare_5s_task": "CloudFlare5STask",
     "solve_cloudflare_turnstile_task": "CloudFlareTurnstileTask",
+    "solve_cloudflare_task_proxyless": "CloudFlareTaskProxyless",
     "solve_akamai_web_task_proxyless": "AkamaiWEBTaskProxyless",
     "solve_akamai_sbsd_task_proxyless": "AkamaiSBSDTaskProxyless",
     "solve_data_dome_task_proxyless": "DataDomeTaskProxyless",
@@ -49,7 +50,7 @@ SHORTCUTS = {
     "solve_tls_task": "TlsTask",
 }
 
-# The same 23 types again, on the synchronous endpoint. Same arguments, same return type,
+# The same 24 types again, on the synchronous endpoint. Same arguments, same return type,
 # so every check below runs against both halves.
 SYNC_SHORTCUTS = {f"sync_{name}": wire for name, wire in SHORTCUTS.items()}
 ALL_SHORTCUTS = SHORTCUTS | SYNC_SHORTCUTS
