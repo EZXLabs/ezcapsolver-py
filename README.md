@@ -874,7 +874,7 @@ python examples/recaptcha_v2/recaptcha_v2_task_proxyless.py
 python examples/hcaptcha/hcaptcha.py
 
 # The rest need a key and page data captured from the target site, for instance:
-python examples/cloudflare/cloud_flare_turnstile_task.py
+python examples/cloudflare/cloudflare_turnstile_task.py
 python examples/akamai/akamai_web_task_proxyless.py
 
 # About the SDK itself rather than a task type

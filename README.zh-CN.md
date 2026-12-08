@@ -870,7 +870,7 @@ python examples/recaptcha_v2/recaptcha_v2_task_proxyless.py
 python examples/hcaptcha/hcaptcha.py
 
 # 其余的需要填入从目标站点抓到的 key 与页面数据，例如：
-python examples/cloudflare/cloud_flare_turnstile_task.py
+python examples/cloudflare/cloudflare_turnstile_task.py
 python examples/akamai/akamai_web_task_proxyless.py
 
 # 讲 SDK 本身而非某个任务类型
