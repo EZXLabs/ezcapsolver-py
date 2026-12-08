@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urljoin
 
 import lkrequest
 
-from ...errors import ApiError
+from ...errors import ApiError, EzCaptchaError
 from ...responses import Solved
 from ...solutions import CloudflareSolution
 from ...tasks import (
@@ -168,9 +168,8 @@ def _forget_retired_browser(
     versions.browser.discard(identity)
     logger.warning(
         "the service no longer supports the cloudflare browser %r; "
-        "the next cloudflare_browser() asks step 1 for a new one: %s",
+        "the next cloudflare_browser() asks step 1 for a new one",
         identity.user_agent,
-        error,
     )
 
 
@@ -194,9 +193,8 @@ async def _turnstile_token(
             raise
         logger.warning(
             "the service no longer supports the kept Turnstile version %r; "
-            "asking step 10 again and retrying the widget once: %s",
+            "asking step 10 again and retrying the widget once",
             version,
-            error,
         )
     versions.turnstile_version.discard(version)
     version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
@@ -608,9 +606,17 @@ async def _get_with_retry(browser: Browser, url: str, headers: Headers) -> lkreq
 
 
 async def _step(solver: SyncSolver, task: CloudflareTask) -> CloudflareSolution:
-    """Run one ``CloudFlareTaskProxyless`` step and return its solution."""
+    """Run one ``CloudFlareTaskProxyless`` step and return its solution.
+
+    A failure is logged with the step's number, which the error does not carry,
+    and raised.
+    """
     logger.debug("running cloudflare step %d", task.step)
-    return (await solver.sync_solve(task)).solution
+    try:
+        return (await solver.sync_solve(task)).solution
+    except EzCaptchaError as error:
+        logger.warning("cloudflare step %d failed: %s", task.step, error)
+        raise
 
 
 class Browser:

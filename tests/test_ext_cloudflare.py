@@ -670,6 +670,21 @@ async def test_a_rejected_submission_is_reported(respx_mock, session):
     assert not session.closed
 
 
+async def test_a_failed_step_is_logged_with_its_number(respx_mock, session, caplog):
+    caplog.set_level("WARNING", logger="ezcapsolver")
+    serve_five_second(session, FakeResponse("<html>welcome</html>"))
+    mock_api(respx_mock, {**FIVE_SECOND_ANSWERS, 5: Refusal("ERROR_SERVICE_UNAVAILABLE")})
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(ApiError, match="ERROR_SERVICE_UNAVAILABLE"):
+            await client.solve_cloudflare_challenge_workflow(session, TARGET_URL, FIVE_SECOND_PAGE)
+
+    # The error does not say which step it came from; the log does, once.
+    assert [record.getMessage() for record in caplog.records] == [
+        "cloudflare step 5 failed: ERROR_SERVICE_UNAVAILABLE: not supported (HTTP 200)"
+    ]
+
+
 @pytest.mark.parametrize("kind", ["jsd", "precursor"])
 async def test_a_jsd_page_is_cleared(respx_mock, session, kind):
     page = (
