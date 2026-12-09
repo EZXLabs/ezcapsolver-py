@@ -50,7 +50,7 @@ async def solve_data_dome(
 ) -> DataDomeCookie | None:
     """Clear the DataDome challenge in front of a page; ``None`` when there is none.
 
-    See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_workflow`.
+    See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_challenge`.
     """
     target_url = _checked_url(challenge.target_url, "target_url")
     profile = BrowserProfile.create(challenge.user_agent, challenge.accept_language)

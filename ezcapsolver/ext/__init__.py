@@ -12,8 +12,8 @@ dependencies the task API does not:
 =============  ===================================================================
 Extra          Workflow
 =============  ===================================================================
-``dd``         :meth:`AsyncEzCapSolverClient.solve_data_dome_workflow
-               <ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_workflow>`
+``dd``         :meth:`AsyncEzCapSolverClient.solve_data_dome_challenge
+               <ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_challenge>`
 ``cf``         :meth:`AsyncEzCapSolverClient.solve_cloudflare_challenge
                <ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_challenge>`,
                :meth:`AsyncEzCapSolverClient.solve_cloudflare_turnstile_challenge

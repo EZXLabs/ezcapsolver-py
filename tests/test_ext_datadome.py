@@ -320,7 +320,7 @@ async def test_a_slider_run_sends_an_uncached_script_in_full(respx_mock, browser
     )
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        cookie = await client.solve_data_dome_workflow(challenge())
+        cookie = await client.solve_data_dome_challenge(challenge())
 
     assert cookie == DataDomeCookie(
         name="datadome", value="abc123", domain=".example.com", raw=RAW_COOKIE
@@ -382,7 +382,7 @@ async def test_an_interstitial_run_sends_only_the_hash_of_a_cached_script(respx_
     )
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        cookie = await client.solve_data_dome_workflow(challenge())
+        cookie = await client.solve_data_dome_challenge(challenge())
 
     assert cookie is not None
     assert cookie.value == "abc123"
@@ -401,7 +401,7 @@ async def test_a_page_datadome_lets_through_costs_no_task(respx_mock, browser):
     sent = mock_api(respx_mock, {})
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
-        assert await client.solve_data_dome_workflow(challenge()) is None
+        assert await client.solve_data_dome_challenge(challenge()) is None
 
     assert sent == []
     assert browser.closed
@@ -413,7 +413,7 @@ async def test_a_block_page_is_reported_as_a_ban(respx_mock, browser):
 
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(DataDomeBlockedError):
-            await client.solve_data_dome_workflow(challenge())
+            await client.solve_data_dome_challenge(challenge())
 
     assert sent == []
     assert browser.closed
@@ -430,7 +430,7 @@ async def test_unusable_inputs_fail_before_any_request(respx_mock):
             challenge(proxy="not a url"),
         ):
             with pytest.raises(DataDomeError):
-                await client.solve_data_dome_workflow(bad)
+                await client.solve_data_dome_challenge(bad)
     assert sent == []
 
 
@@ -444,7 +444,7 @@ async def test_a_failed_browser_request_is_wrapped(monkeypatch):
     monkeypatch.setattr(workflow, "open_session", lambda profile, proxy: FailingSession({}))
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(BrowserRequestError) as excinfo:
-            await client.solve_data_dome_workflow(challenge())
+            await client.solve_data_dome_challenge(challenge())
     assert isinstance(excinfo.value.__cause__, lkrequest.RequestError)
 
 
@@ -453,7 +453,7 @@ async def test_a_missing_extra_names_what_to_install(monkeypatch):
     monkeypatch.setitem(sys.modules, "lkrequest", None)
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[dd\]"):
-            await client.solve_data_dome_workflow(challenge())
+            await client.solve_data_dome_challenge(challenge())
 
 
 def test_the_proxy_stays_out_of_repr():

@@ -26,7 +26,7 @@ USER_AGENT = (
 
 async def main() -> None:
     async with AsyncEzCapSolverClient("YOUR_API_KEY") as client:
-        cookie = await client.solve_data_dome_workflow(
+        cookie = await client.solve_data_dome_challenge(
             DataDomeChallenge(
                 target_url="https://example.com/signup",
                 user_agent=USER_AGENT,

@@ -36,7 +36,9 @@ class AsyncWorkflows(BaseClient):
         """Run a task synchronously. Implemented by the concrete client."""
         raise NotImplementedError
 
-    async def solve_data_dome_workflow(self, challenge: DataDomeChallenge) -> DataDomeCookie | None:
+    async def solve_data_dome_challenge(
+        self, challenge: DataDomeChallenge
+    ) -> DataDomeCookie | None:
         """Clear the DataDome challenge in front of a page and return its cookie.
 
         Only the page address and a browser identity are needed; the whole flow
