@@ -11,7 +11,8 @@ Every task type has both. The two take identical arguments and return identical
 types; they differ only in the endpoint, and in that the synchronous one leaves
 :attr:`~ezcapsolver.responses.Solved.task_id` unset. Which one a type is meant for
 is on :attr:`~ezcapsolver.tasks.Task.mode`, and sending a type to the endpoint the
-service does not document for it can be rejected **after** it is billed.
+service does not document for it can be rejected. Such a rejection comes **before**
+the task is billed, so it costs a round trip rather than a task.
 
 They are thin wrappers with the same validation, errors and return types. The
 method names match the wire task types, so they line up with the other language
