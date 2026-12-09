@@ -72,7 +72,7 @@ A captcha type can support both forms at once, and almost every type supports th
 | :-: | :---: | :-: | --- |
 | `CloudFlare5STask` | async | [Example](#task-cloudflare5stask) | [Cloudflare 5s Challenge](https://ezxlabs.com/products/cloudflare-5s); **requires** a `proxy` and returns browser state, not a token |
 | `CloudFlareTurnstileTask` | async | [Example](#task-cloudflareturnstiletask) | [Cloudflare Turnstile](https://ezxlabs.com/products/cloudflare-turnstile); returns a token |
-| `CloudFlareTaskProxyless` | sync | [Example](#task-cloudflaretaskproxyless) | Proxyless and multi-step: the 5-second challenge, standalone Turnstile and JSD, selected by `step`; your own client sends every request to the site |
+| `CloudFlareTaskProxyless` | sync | [Example](#task-cloudflaretaskproxyless) | Proxyless and multi-step: challenge pages, JSD pages and standalone Turnstile challenges, selected by `step`; your own client sends every request to the site |
 
 ### [Akamai](https://ezxlabs.com/products/akamai)
 
@@ -484,11 +484,11 @@ print("token =", solved.solution.token)
 
 The service never visits the site here. Each step answers with what to request next, your own client sends that request, and its reply goes into a following step. Send those requests with the headers step 1 returns, from a client whose TLS fingerprint matches that browser. All steps share `CloudflareTask` and are selected by `step`, which is required:
 
-- The 5-second challenge runs steps 2 to 9, step 7 only when the reply to step 6's payload is at least 12 000 characters long.
-- Standalone Turnstile runs step 10, then steps 4 to 8, and step 8 returns the token. Step 4 sends `action` and `cdata` together, an empty string for one the widget does not set.
+- A challenge page runs steps 2 to 9, step 7 only when the reply to step 6's payload is at least 12 000 characters long.
+- A standalone Turnstile challenge runs step 10, then steps 4 to 8, and step 8 returns the token. Step 4 sends `action` and `cdata` together, an empty string for one the widget does not set.
 - A JSD or precursor page takes step 11.
 
-Steps 1 and 10 go stale: run step 1 again when a step fails with the error code `Cloudflare_UA_NOT_SUPPORTED`, and step 10 again on `Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`. The whole Turnstile flow is in [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py).
+Steps 1 and 10 go stale: run step 1 again when a step fails with the error code `Cloudflare_UA_NOT_SUPPORTED`, and step 10 again on `Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`. The whole Turnstile challenge flow is in [`examples/cloudflare/cloudflare_task_proxyless.py`](./examples/cloudflare/cloudflare_task_proxyless.py).
 
 ```python
 from ezcapsolver import CloudflareStep, CloudflareTurnstileScript

@@ -25,7 +25,7 @@ _CLOUDFLARE_MODULES = frozenset({"json5", "lkrequest"})
 
 
 class AsyncWorkflows(BaseClient):
-    """One ``solve_*_workflow`` per extension; see :mod:`ezcapsolver.ext`."""
+    """The workflow methods of every extension; see :mod:`ezcapsolver.ext`."""
 
     __slots__ = ("_cloudflare_versions",)
 
@@ -110,7 +110,7 @@ class AsyncWorkflows(BaseClient):
             raise
         return await cloudflare_browser(self, self._cloudflare_cache())
 
-    async def solve_cloudflare_challenge_workflow(
+    async def solve_cloudflare_challenge(
         self, session: lkrequest.Session, website_url: str, html: str
     ) -> CloudflareClearance | None:
         """Clear the Cloudflare challenge on a page you fetched, through your session.
@@ -124,15 +124,15 @@ class AsyncWorkflows(BaseClient):
            of them themselves.
         3. Fetch the page through ``session``, sending that browser's headers.
 
-        A page without a 5-second or JSD challenge returns ``None`` at once. A
-        5-second challenge runs steps 2 to 9, fetching and posting what each
-        step names, then submits the final form back to the page; a JSD or
-        precursor challenge loads its script, runs step 11 and posts what it
-        returns. Every request goes through ``session``, which stays open, so
-        the cookies Cloudflare issues land in it: keep using it for the site.
+        A page without a challenge returns ``None`` at once. A challenge page
+        runs steps 2 to 9, fetching and posting what each step names, then
+        submits the final form back to the page; a JSD or precursor challenge
+        loads its script, runs step 11 and posts what it returns. Every request
+        goes through ``session``, which stays open, so the cookies Cloudflare
+        issues land in it: keep using it for the site.
 
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
-        endpoint, so a run costs 7 or 8 tasks for a 5-second challenge (step 7
+        endpoint, so a run costs 7 or 8 tasks for a challenge page (step 7
         runs only when Cloudflare asks for a click), or 1 for a JSD challenge.
         A step answering ``Cloudflare_UA_NOT_SUPPORTED`` means the service has
         retired the browser: the error is raised, and the next
@@ -167,7 +167,7 @@ class AsyncWorkflows(BaseClient):
             self, self._cloudflare_cache(), session, website_url, html
         )
 
-    async def solve_cloudflare_turnstile_workflow(
+    async def solve_cloudflare_turnstile_challenge(
         self,
         session: lkrequest.Session,
         website_url: str,
@@ -176,9 +176,9 @@ class AsyncWorkflows(BaseClient):
         action: str = "",
         cdata: str = "",
     ) -> CloudflareTurnstileToken:
-        """Get a token for a standalone Cloudflare Turnstile widget, through your session.
+        """Get the token of a standalone Cloudflare Turnstile challenge, through your session.
 
-        Open ``session`` as for :meth:`solve_cloudflare_challenge_workflow`.
+        Open ``session`` as for :meth:`solve_cloudflare_challenge`.
         Step 10 names the Turnstile version the widget's page address is built
         from, and steps 4 to 8 work through the widget, loading and posting
         what each one names through ``session``. Step 8 returns the token.
@@ -192,7 +192,7 @@ class AsyncWorkflows(BaseClient):
         more on the new one. When that one is refused too, the error is raised
         and the next run asks step 10 first. A step answering
         ``Cloudflare_UA_NOT_SUPPORTED``
-        is raised as it is with :meth:`solve_cloudflare_challenge_workflow`,
+        is raised as it is with :meth:`solve_cloudflare_challenge`,
         and the next :meth:`cloudflare_browser` asks step 1 for a new browser.
         Needs the ``cf`` extra.
 
@@ -220,11 +220,11 @@ class AsyncWorkflows(BaseClient):
                 failed as it would from ``sync_solve``.
         """
         try:
-            from ._cloudflare.workflow import solve_cloudflare_turnstile
+            from ._cloudflare.workflow import solve_cloudflare_turnstile_challenge
         except ModuleNotFoundError as error:
             _require_cloudflare_extra(error)
             raise
-        return await solve_cloudflare_turnstile(
+        return await solve_cloudflare_turnstile_challenge(
             self,
             self._cloudflare_cache(),
             session,

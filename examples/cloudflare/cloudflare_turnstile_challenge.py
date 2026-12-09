@@ -1,4 +1,4 @@
-"""Get a token for a standalone Cloudflare Turnstile widget, through your own session.
+"""Get the token of a standalone Cloudflare Turnstile challenge, through your own session.
 
 Task type: ``CloudFlareTaskProxyless`` (every step run inside the call)
 
@@ -33,7 +33,7 @@ async def main() -> None:
     session = http.session(proxy=os.environ.get("EZCAPTCHA_PROXY"), allow_redirects=False)
     try:
         async with AsyncEzCapSolverClient("YOUR_API_KEY") as client:
-            token = await client.solve_cloudflare_turnstile_workflow(
+            token = await client.solve_cloudflare_turnstile_challenge(
                 session,
                 "https://example.com/login",
                 "0x4AAAAAAA...",

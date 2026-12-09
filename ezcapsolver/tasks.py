@@ -511,8 +511,8 @@ class CloudflareStep(IntEnum):
 
     Every run starts with step 1, and then:
 
-    - The 5-second challenge runs steps 2 to 9.
-    - A standalone Turnstile runs step 10, then steps 4 to 8.
+    - A challenge page runs steps 2 to 9.
+    - A standalone Turnstile challenge runs step 10, then steps 4 to 8.
     - A JSD or precursor page runs step 11.
 
     A step this release does not name can still be sent as a bare ``int``.
@@ -523,12 +523,12 @@ class CloudflareStep(IntEnum):
     #: fails with the error code ``Cloudflare_UA_NOT_SUPPORTED``, run this step
     #: again and restart the flow with what it returns.
     UA_VERSION = 1
-    #: Step 2: read the 5-second challenge script and build the first flow payload.
+    #: Step 2: read the challenge script and build the first flow payload.
     FIRST_SCRIPT = 2
     #: Step 3: read the reply to the first flow payload and name the Turnstile frame.
     FIRST_FLOW = 3
     #: Step 4: read the Turnstile page and build its first flow payload, in the
-    #: 5-second and the standalone Turnstile flows alike. When a standalone run
+    #: challenge and the Turnstile challenge flows alike. When a standalone run
     #: fails here with the error code ``Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED``,
     #: run step 10 again and rebuild the page address.
     TURNSTILE_SCRIPT = 4
@@ -540,10 +540,10 @@ class CloudflareStep(IntEnum):
     #: payload is at least 12 000 characters long, after waiting a second, and
     #: send the reply to its payload on to step 8 in place of the big-array one.
     CLICK_PAYLOAD = 7
-    #: Step 8: build the small-array payload of a 5-second challenge, or return
-    #: the token of a standalone Turnstile.
+    #: Step 8: build the small-array payload of a challenge page, or return
+    #: the token of a Turnstile challenge.
     SMALL_FLOW = 8
-    #: Step 9: build the final form submission of a 5-second challenge.
+    #: Step 9: build the final form submission of a challenge page.
     FINAL_SUBMIT = 9
     #: Step 10: the current Turnstile path version, ``now_version``.
     TURNSTILE_VERSION = 10
@@ -553,7 +553,7 @@ class CloudflareStep(IntEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CloudflareMainBody(Model):
-    """What a 5-second challenge page holds, as steps 2, 3, 4 and 9 take it.
+    """What a challenge page holds, as steps 2, 3, 4 and 9 take it.
 
     Attributes:
         payload: Base64 of ``window._cf_chl_opt`` as compact JSON, its keys in
@@ -639,10 +639,10 @@ class CloudflareTask(Task[CloudflareSolution]):
     following step. Send those requests with the headers step 1 returns, from a
     client whose TLS fingerprint matches that browser.
 
-    One type serves the 5-second challenge, standalone Turnstile and JSD pages,
-    selected by :attr:`step`; :class:`CloudflareStep` lists which steps each one
-    takes. Each step reads only its own fields, and the ones left ``None`` stay
-    off the wire.
+    One type serves challenge pages, JSD pages and standalone Turnstile
+    challenges, selected by :attr:`step`; :class:`CloudflareStep` lists which
+    steps each one takes. Each step reads only its own fields, and the ones
+    left ``None`` stay off the wire.
 
     Attributes:
         step: The step to run. Required, since each step expects its own fields.
@@ -651,26 +651,27 @@ class CloudflareTask(Task[CloudflareSolution]):
             (steps 2, 3, 4, 5 and 11).
         sec_ch_ua_full_version: The ``Sec-CH-UA-Full-Version`` step 1 returned
             (steps 2 and 11).
-        first_script_text: Base64 of the challenge script the 5-second page
+        first_script_text: Base64 of the challenge script the challenge page
             loads (step 2).
-        main_body: What the 5-second page holds (steps 2, 3 and 9, and step 4 of
-            a 5-second challenge).
+        main_body: What the challenge page holds (steps 2, 3 and 9, and step 4
+            of a challenge page).
         first_flow_5s: Reply to posting step 2's payload to its
             ``first_flow_url`` (step 3).
         script_5s_payload: The ``payload`` of step 2 (steps 3 and 9, and step 8
-            of a 5-second challenge).
+            of a challenge page).
         script_5s_first_flow_url: The ``first_flow_url`` of step 2 (step 3).
         turnstile_page: Base64 of the Turnstile page (step 4).
         first_flow_data_5s_payload: The ``payload`` of step 3 (steps 4 and 8 of
-            a 5-second challenge).
+            a challenge page).
         first_flow_data_5s_turn_page_url: Address of the Turnstile page (steps
-            4, 5 and 7). A 5-second challenge takes step 3's ``turn_page_url``. A
-            standalone Turnstile builds it from step 10's ``now_version``, five
-            random characters from ``[a-z0-9]`` and the widget's site key:
+            4, 5 and 7). A challenge page takes step 3's ``turn_page_url``. A
+            standalone Turnstile challenge builds it from step 10's
+            ``now_version``, five random characters from ``[a-z0-9]`` and the
+            widget's site key:
             ``https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/{now_version}/turnstile/f/av0/rch/{random}/{site_key}/light/fbE/new/normal?lang=auto``
         action: The widget's ``action`` (step 4 of a standalone Turnstile). Sent
             together with :attr:`cdata`, as an empty string when the widget sets
-            none; a 5-second challenge sends neither.
+            none; a challenge page sends neither.
         cdata: The widget's ``cdata`` (step 4 of a standalone Turnstile), sent
             like :attr:`action`.
         turnstile_first_flow: Reply to posting step 4's payload to its

@@ -19,15 +19,15 @@ import json5
 from ...tasks import CloudflareMainBody
 from .._errors import CloudflareError
 
-#: Text only a 5-second challenge page carries.
-FIVE_SECOND_MARKER = "cf_chl_rt_tk"
+#: Text only a challenge page carries.
+CHALLENGE_MARKER = "cf_chl_rt_tk"
 #: Text only a JSD or precursor page carries.
 JSD_MARKER = "__CF$cv$params="
 #: What tells a precursor page from a JSD one.
 PRECURSOR_MARKER = "/scripts/precursor"
 #: Where the JSD parameters object starts.
 JSD_PARAMS_START = "window.__CF$cv$params={"
-#: Options a 5-second page must carry, each as a non-empty string.
+#: Options a challenge page must carry, each as a non-empty string.
 REQUIRED_OPTIONS = (
     "cvId",
     "cZone",
@@ -42,7 +42,7 @@ REQUIRED_OPTIONS = (
     "mdrd",
 )
 
-# The assignment of the 5-second options object.
+# The assignment of the challenge page's options object.
 _OPTIONS_START = re.compile(r"window\s*\.\s*_cf_chl_opt\s*=\s*")
 # A single- or double-quoted JavaScript string literal, escapes and line
 # continuations included.
@@ -73,8 +73,8 @@ class PageKind(Enum):
     The two JSD kinds are valued as the directory their script loads from.
     """
 
-    #: The 5-second (managed) challenge.
-    FIVE_SECOND = "five-second"
+    #: The challenge page (managed).
+    CHALLENGE = "five-second"
     #: The JSD challenge.
     JSD = "jsd"
     #: The JSD challenge in its precursor form.
@@ -99,24 +99,24 @@ class JsdParams:
 
 
 def classify(page: str) -> PageKind:
-    """Tell which challenge a page carries, the 5-second one first.
+    """Tell which challenge a page carries, the challenge page first.
 
     The order is ``solve_cloudflare_challenge``'s.
     """
-    if FIVE_SECOND_MARKER in page:
-        return PageKind.FIVE_SECOND
+    if CHALLENGE_MARKER in page:
+        return PageKind.CHALLENGE
     if JSD_MARKER in page:
         return PageKind.PRECURSOR if PRECURSOR_MARKER in page else PageKind.JSD
     return PageKind.PLAIN
 
 
 def parse_challenge_page(page: str, origin: str) -> CloudflareMainBody:
-    """Read a 5-second challenge page into the ``main_body`` the steps take.
+    """Read a challenge page into the ``main_body`` the steps take.
 
     Mirrors ``scrape_5s_first_page``. ``origin`` is the page's
     ``scheme://host[:port]``; the history path is appended to it.
     """
-    if FIVE_SECOND_MARKER not in page:
+    if CHALLENGE_MARKER not in page:
         raise _page_error("no 5-second challenge found")
     start = _OPTIONS_START.search(page)
     if start is None:
@@ -182,7 +182,7 @@ def parse_jsd_params(page: str) -> JsdParams:
 def challenge_token(c_upmd_tk: str) -> str:
     """Return the ``__cf_chl_tk=...`` pair inside ``cUPMDTk``, as ``send_hash`` reads it.
 
-    The final 5-second submission carries it in its referer.
+    The final challenge submission carries it in its referer.
     """
     found = _CHALLENGE_TOKEN.search(c_upmd_tk)
     if found is None:

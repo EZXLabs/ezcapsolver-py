@@ -17,7 +17,7 @@ type Headers = list[tuple[str, str]]
 
 #: ``Accept-Encoding`` Chrome sends.
 ACCEPT_ENCODING = "gzip, deflate, br, zstd"
-#: ``Accept`` of the final 5-second submission, a document navigation.
+#: ``Accept`` of the final challenge submission, a document navigation.
 DOCUMENT_ACCEPT = (
     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,"
     "image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
@@ -31,7 +31,7 @@ FRAME_ACCEPT = (
 IMAGE_ACCEPT = "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
 #: Content type of every challenge payload post.
 FLOW_CONTENT_TYPE = "text/plain;charset=UTF-8"
-#: Content type of the final 5-second submission.
+#: Content type of the final challenge submission.
 FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
 #: ``Sec-CH-UA-Platform``, fixed by the reference flow.
 PLATFORM = '"Windows"'
@@ -58,7 +58,7 @@ class HeaderSets:
     identity: CloudflareBrowser
 
     def challenge_script(self, referer: str) -> Headers:
-        """Return the headers of loading the 5-second challenge script (``get_5s_script``)."""
+        """Return the headers of loading the challenge script (``get_5s_script``)."""
         browser = self.identity
         return [
             ("sec-ch-ua-full-version-list", browser.sec_ch_ua_full_version_list),
@@ -81,7 +81,7 @@ class HeaderSets:
         ]
 
     def challenge_flow(self, body: str, c_h: str, origin: str, referer: str) -> Headers:
-        """Return the headers of posting a payload to the 5-second ``first_flow_url``.
+        """Return the headers of posting a payload to the challenge ``first_flow_url``.
 
         Used by ``get_5s_first_flow`` and ``post_small_array_payload``.
         """
@@ -225,7 +225,7 @@ class HeaderSets:
         ]
 
     def challenge_submit(self, body: str, origin: str, referer: str) -> Headers:
-        """Return the headers of the final 5-second submission (``send_hash``).
+        """Return the headers of the final challenge submission (``send_hash``).
 
         It is a form posted back to the page, as a document navigation.
         """

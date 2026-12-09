@@ -62,9 +62,7 @@ async def main() -> None:
                 WEBSITE_URL, headers=headers, header_order=list(headers), timeout=30
             )
             # Solve task challenges
-            clearance = await client.solve_cloudflare_challenge_workflow(
-                session, WEBSITE_URL, page.text()
-            )
+            clearance = await client.solve_cloudflare_challenge(session, WEBSITE_URL, page.text())
             if clearance is None:
                 print("Challenge:  none on this page")
             else:

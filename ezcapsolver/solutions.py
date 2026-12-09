@@ -166,7 +166,7 @@ class CloudflareSolution(Model):
         payload: Opaque state the following steps take back (steps 2 to 6).
         encode_payload: What to post next, or the token on step 8 of a standalone
             Turnstile (steps 2, 4, 6, 7, 8, 9 and 11).
-        first_flow_url: Step 2: where the 5-second flow payloads are posted.
+        first_flow_url: Step 2: where the challenge flow payloads are posted.
         turn_page_url: Step 3: the Turnstile frame to load next.
         second_flow_url: Step 4: where the Turnstile flow payloads are posted.
         turnstile_ch: Step 4: the ``cf-chl`` header of those posts.

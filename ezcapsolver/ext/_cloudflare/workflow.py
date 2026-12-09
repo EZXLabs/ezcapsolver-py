@@ -1,4 +1,4 @@
-"""The Cloudflare challenge and Turnstile workflows.
+"""The Cloudflare challenge and Turnstile challenge workflows.
 
 This is the only module that imports ``lkrequest``; it is imported on first use,
 so ``import ezcapsolver`` works without the extra. Every step is a
@@ -44,7 +44,7 @@ BROWSER_REQUEST_TIMEOUT = 30.0
 CLICK_THRESHOLD_CHARS = 12_000
 #: Seconds to wait before the click step, as the reference flow does.
 CLICK_DELAY = 1.0
-#: Text of a 5-second page, still there when a submission was not accepted.
+#: Text of a challenge page, still there when a submission was not accepted.
 STILL_CHALLENGED = "Just a moment..."
 #: Error code of a step refusing the browser of step 1, which the service has retired.
 UA_NOT_SUPPORTED = "Cloudflare_UA_NOT_SUPPORTED"
@@ -62,10 +62,10 @@ class SyncSolver(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class _EmbeddedTurnstile:
-    """The Turnstile a 5-second page embeds, with the state its steps 4 and 8 carry.
+    """The Turnstile a challenge page embeds, with the state its steps 4 and 8 carry.
 
     Attributes:
-        main_body: What the 5-second page holds.
+        main_body: What the challenge page holds.
         first_flow_payload: The ``payload`` of step 3.
         script_payload: The ``payload`` of step 2.
     """
@@ -107,7 +107,7 @@ async def solve_cloudflare_challenge(
 ) -> CloudflareClearance | None:
     """Clear the Cloudflare challenge ``html`` carries; ``None`` when it carries none.
 
-    See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_challenge_workflow`.
+    See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_challenge`.
     """
     site = SiteAddress.parse(website_url, "website_url")
     kind = classify(html)
@@ -117,8 +117,8 @@ async def solve_cloudflare_challenge(
     identity = await cloudflare_browser(solver, versions)
     browser = Browser(session, identity)
     try:
-        if kind is PageKind.FIVE_SECOND:
-            clearance = await _five_second(solver, browser, site, html)
+        if kind is PageKind.CHALLENGE:
+            clearance = await _challenge(solver, browser, site, html)
         else:
             clearance = await _jsd(solver, browser, site, html, kind)
     except ApiError as error:
@@ -128,7 +128,7 @@ async def solve_cloudflare_challenge(
     return clearance
 
 
-async def solve_cloudflare_turnstile(
+async def solve_cloudflare_turnstile_challenge(
     solver: SyncSolver,
     versions: CloudflareVersions,
     session: lkrequest.Session,
@@ -140,7 +140,7 @@ async def solve_cloudflare_turnstile(
 ) -> CloudflareTurnstileToken:
     """Get a token for the standalone Turnstile widget ``website_key`` names.
 
-    See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_turnstile_workflow`.
+    See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_turnstile_challenge`.
     """
     site = SiteAddress.parse(website_url, "website_url")
     identity = await cloudflare_browser(solver, versions)
@@ -266,10 +266,10 @@ async def _fetch_turnstile_version(solver: SyncSolver) -> str:
     return version
 
 
-async def _five_second(
+async def _challenge(
     solver: SyncSolver, browser: Browser, site: SiteAddress, page: str
 ) -> CloudflareClearance:
-    """The 5-second challenge (``solve_normal_challenge``).
+    """The challenge page (``solve_normal_challenge``).
 
     Steps 2 and 3, the Turnstile the page embeds, then step 9 and the final
     submission back to the page.
@@ -417,7 +417,7 @@ async def _turnstile(
     """Steps 4 to 8 on one Turnstile, shared by both workflows.
 
     Returns the ``encodePayload`` of step 8: the small-array payload of a
-    5-second challenge, or the token of a standalone widget.
+    challenge page, or the token of a standalone widget.
     """
     script = await _turnstile_script(solver, browser, website_url, page_url, widget)
     big_array_payload, big_array_body = await _big_array(

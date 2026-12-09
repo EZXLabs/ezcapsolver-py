@@ -1,4 +1,4 @@
-"""The Cloudflare challenge and Turnstile workflows.
+"""The Cloudflare challenge and Turnstile challenge workflows.
 
 ``workflow`` drives both flows through the network and is imported on first
 use. The other modules hold everything that only reads or builds text — page

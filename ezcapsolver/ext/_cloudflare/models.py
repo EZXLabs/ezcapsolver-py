@@ -38,8 +38,8 @@ class CloudflareClearance:
         cookies: Cookies the session holds for the page, ``cf_clearance`` among
             them; the session keeps them too. When a name appears more than
             once, the first one is kept.
-        body: Body of the response to the final submission of a 5-second
-            challenge. Empty for a JSD challenge, and when that submission
+        body: Body of the response to the final submission of a challenge
+            page. Empty for a JSD challenge, and when that submission
             answered with a redirect.
         browser: The browser the run presented itself as. The cookies are tied
             to it: send these headers, with a matching TLS fingerprint and from

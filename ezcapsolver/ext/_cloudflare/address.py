@@ -62,7 +62,7 @@ class SiteAddress:
         return cls(website_url, f"{parts.scheme}://{host}{suffix}")
 
     def submit_referer(self, challenge_token: str) -> str:
-        """Return the referer of the final 5-second submission (``send_hash``).
+        """Return the referer of the final challenge submission (``send_hash``).
 
         It is the page address without its fragment, with the challenge token
         appended as a query parameter: joined with ``&`` when the address
