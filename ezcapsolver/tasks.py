@@ -541,7 +541,8 @@ class CloudflareStep(IntEnum):
     #: send the reply to its payload on to step 8 in place of the big-array one.
     CLICK_PAYLOAD = 7
     #: Step 8: build the small-array payload of a challenge page, or return
-    #: the token of a Turnstile challenge.
+    #: the token of a Turnstile challenge. Tell it whether step 7 ran with
+    #: ``is_click``.
     SMALL_FLOW = 8
     #: Step 9: build the final form submission of a challenge page.
     FINAL_SUBMIT = 9
@@ -689,6 +690,8 @@ class CloudflareTask(Task[CloudflareSolution]):
         big_array_payload: The ``payload`` of step 6 (steps 7 and 8).
         small_flow: Reply to posting step 6's payload, or step 7's when it ran
             (step 8).
+        is_click: Whether step 7 ran, that is whether :attr:`small_flow` is
+            the reply to the click payload (step 8).
         small_array_response: Reply to posting step 8's payload to the
             ``first_flow_url`` (step 9).
         jsd_page: What the JSD or precursor page holds (step 11).
@@ -726,6 +729,7 @@ class CloudflareTask(Task[CloudflareSolution]):
     big_array_response: str | None = wire("big_array_response", default=None)
     big_array_payload: Any = wire("big_array_payload", default=None)
     small_flow: str | None = wire("small_flow", default=None)
+    is_click: bool | None = wire("is_click", default=None)
     small_array_response: str | None = wire("small_array_response", default=None)
     jsd_page: CloudflareJsdPage | None = wire("jsd_page", default=None)
     is_precursor: bool | None = wire("is_precursor", default=None)
