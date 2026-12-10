@@ -153,7 +153,8 @@ class AsyncWorkflows(BaseClient):
         Raises:
             CloudflareError: The flow cannot go on: an unusable
                 ``website_url``, a page or a step answer missing what the next
-                step needs, or a submission Cloudflare did not accept.
+                step needs, a page or script redirect pointing off the site, or
+                a submission Cloudflare did not accept.
             CloudflareBrowserRequestError: A request through ``session``
                 failed.
             ApiError: A step failed, as with ``Cloudflare_UA_NOT_SUPPORTED``.

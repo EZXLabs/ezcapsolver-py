@@ -231,6 +231,28 @@ class TestPage:
         with pytest.raises(CloudflareError, match=reason):
             parse_challenge_page(page, SITE)
 
+    @pytest.mark.parametrize(
+        ("old", "new", "what"),
+        [
+            # Appended to the origin, these make it userinfo, extend its host or change its port.
+            (CHALLENGE_SCRIPT_PATH, "@127.0.0.1:2379/version", "challenge script address"),
+            (CHALLENGE_SCRIPT_PATH, ".attacker.example/x.js", "challenge script address"),
+            (CHALLENGE_SCRIPT_PATH, "attacker.example/x.js", "challenge script address"),
+            (CHALLENGE_SCRIPT_PATH, ":8443/x.js", "challenge script address"),
+            # These name another host to a URL resolver.
+            (CHALLENGE_SCRIPT_PATH, "//attacker.example/x.js", "challenge script address"),
+            (CHALLENGE_SCRIPT_PATH, r"/\\attacker.example/x.js", "challenge script address"),
+            (CHALLENGE_SCRIPT_PATH, "https://attacker.example/x.js", "challenge script address"),
+            (r"\/?__cf_chl_rt_tk", r"@attacker.example\/?__cf_chl_rt_tk", "history path"),
+            (r"\/?__cf_chl_rt_tk", r"\/\/attacker.example\/?__cf_chl_rt_tk", "history path"),
+        ],
+    )
+    def test_a_literal_pointing_off_the_site_is_rejected(self, old, new, what):
+        page = CHALLENGE_PAGE.replace(old, new)
+        assert page != CHALLENGE_PAGE
+        with pytest.raises(CloudflareError, match=f"{what} is not a path on the site"):
+            parse_challenge_page(page, SITE)
+
     def test_jsd_params_are_read_like_the_reference(self):
         def page(params: str) -> str:
             return f"<script>window.__CF$cv$params={params};</script>"
@@ -745,6 +767,12 @@ async def test_a_jsd_page_is_cleared(respx_mock, session, kind):
             FakeResponse("no", status=403),
             "rejected with status 403",
         ),
+        # An absolute location on the site is followed as well.
+        (
+            FakeResponse(status=302, headers={"location": f"{SITE}/next"}),
+            FakeResponse("no", status=403),
+            "rejected with status 403",
+        ),
     ],
 )
 async def test_a_jsd_run_that_goes_wrong_says_where(respx_mock, session, redirect, verdict, reason):
@@ -762,6 +790,44 @@ async def test_a_jsd_run_that_goes_wrong_says_where(respx_mock, session, redirec
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(CloudflareError, match=reason):
             await client.solve_cloudflare_challenge(session, TARGET_URL, page)
+
+
+async def test_a_challenge_page_aiming_its_script_off_the_site_sends_nothing(respx_mock, session):
+    page = CHALLENGE_PAGE.replace(CHALLENGE_SCRIPT_PATH, "@127.0.0.1:2379/version")
+    sent = mock_api(respx_mock, {1: IDENTITY})
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(CloudflareError, match="challenge script address is not a path"):
+            await client.solve_cloudflare_challenge(session, TARGET_URL, page)
+
+    assert session.requests == []
+    assert [task["step"] for task in sent] == [1]
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://attacker.example/x.js",
+        "//attacker.example/x.js",
+        "https://example.com@127.0.0.1:2379/version",
+        "https://example.com.attacker.example/x.js",
+        "http://example.com/x.js",
+        "https://example.com:8443/x.js",
+    ],
+)
+async def test_a_jsd_script_redirect_off_the_site_is_not_followed(respx_mock, session, location):
+    page = "<html><script>window.__CF$cv$params={r:'ray1'};</script></html>"
+    main_js = f"{SITE}/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=ray1"
+    session.serve("GET", main_js, FakeResponse(status=302, headers={"location": location}))
+    sent = mock_api(respx_mock, {1: IDENTITY})
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(CloudflareError, match="redirects off the site's origin"):
+            await client.solve_cloudflare_challenge(session, TARGET_URL, page)
+
+    # The redirect is never requested, and step 11 never runs.
+    assert [(request.method, request.url) for request in session.requests] == [("GET", main_js)]
+    assert [task["step"] for task in sent] == [1]
 
 
 async def test_a_page_without_a_challenge_costs_nothing(respx_mock, session):
