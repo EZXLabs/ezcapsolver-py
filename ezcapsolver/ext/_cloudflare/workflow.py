@@ -423,7 +423,7 @@ async def _turnstile(
     big_array_payload, big_array_body = await _big_array(
         solver, browser, website_url, page_url, script
     )
-    reply = await _big_array_reply(
+    reply, clicked = await _big_array_reply(
         solver, browser, page_url, script, big_array_payload, big_array_body
     )
     embedded = (
@@ -439,6 +439,7 @@ async def _turnstile(
         CloudflareTask(
             step=CloudflareStep.SMALL_FLOW,
             small_flow=reply,
+            is_click=clicked,
             turnstile_script_payload=script.payload,
             big_array_payload=big_array_payload,
             **embedded,
@@ -543,11 +544,12 @@ async def _big_array_reply(
     script: CloudflareTurnstileScript,
     big_array_payload: Any,
     big_array_body: str,
-) -> str:
+) -> tuple[str, bool]:
     """Post the big-array payload and return the reply step 8 reads.
 
     A reply long enough to ask for a click runs step 7 after a pause, and the
-    reply to its payload stands in.
+    reply to its payload stands in. Whether step 7 ran comes back too, for
+    step 8's ``is_click``.
     """
     headers = browser.headers
     reply = _text(
@@ -560,7 +562,7 @@ async def _big_array_reply(
         )
     )
     if len(reply) < CLICK_THRESHOLD_CHARS:
-        return reply
+        return reply, False
     logger.debug("the big-array reply asks for a click")
     await asyncio.sleep(CLICK_DELAY)
     click = await _step(
@@ -574,13 +576,12 @@ async def _big_array_reply(
         ),
     )
     click_body = _required(click.encode_payload, 7, "encodePayload")
-    return _text(
-        await browser.post(
-            script.second_flow_url,
-            headers.turnstile_flow(click_body, script.turnstile_ch, page_url, cookie_slot=True),
-            click_body,
-        )
+    click_reply = await browser.post(
+        script.second_flow_url,
+        headers.turnstile_flow(click_body, script.turnstile_ch, page_url, cookie_slot=True),
+        click_body,
     )
+    return _text(click_reply), True
 
 
 async def _probe_status(browser: Browser, url: str) -> str:

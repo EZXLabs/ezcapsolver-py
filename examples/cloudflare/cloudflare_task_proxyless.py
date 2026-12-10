@@ -17,7 +17,7 @@ three:
    builds the big-array payload; post it the same way.
 4. A reply of 12 000 characters or more needs step 7's click payload, whose
    reply then stands in for it.
-5. Step 8 turns the last reply into the token.
+5. Step 8 turns the last reply into the token, told whether step 7 ran.
 
 A challenge page runs steps 2 to 9 around the same core, and a JSD or
 precursor page takes step 11 alone; ``CloudflareTask`` describes both.
@@ -125,7 +125,8 @@ async def main() -> None:
 
         # Step 7, only for a long reply: a click payload, whose reply stands in.
         last_reply = BIG_ARRAY_REPLY
-        if len(BIG_ARRAY_REPLY) >= CLICK_THRESHOLD:
+        clicked = len(BIG_ARRAY_REPLY) >= CLICK_THRESHOLD
+        if clicked:
             await asyncio.sleep(1)
             click = (
                 await client.sync_solve(
@@ -142,12 +143,13 @@ async def main() -> None:
             print(f"Click:      {len(click.encode_payload or '')} characters")
             last_reply = CLICK_REPLY
 
-        # Step 8: the token.
+        # Step 8: the token, from the last reply and whether step 7 ran.
         final = (
             await client.sync_solve(
                 CloudflareTask(
                     step=CloudflareStep.SMALL_FLOW,
                     small_flow=last_reply,
+                    is_click=clicked,
                     turnstile_script_payload=script.payload,
                     big_array_payload=big_array.payload,
                 )
