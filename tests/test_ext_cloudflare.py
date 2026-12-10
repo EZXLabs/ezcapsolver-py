@@ -610,6 +610,7 @@ async def test_a_challenge_page_is_cleared(respx_mock, session):
         task(
             8,
             small_flow="big-array-reply",
+            is_click=False,
             turnstile_script_payload={"s": 4},
             big_array_payload={"s": 6},
             first_flow_data_5s_payload={"s": 3},
@@ -897,6 +898,7 @@ async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, session):
     assert sent[5] == task(
         8,
         small_flow="big-array-reply",
+        is_click=False,
         turnstile_script_payload={"s": 4},
         big_array_payload={"s": 6},
     )
@@ -917,6 +919,8 @@ async def test_a_long_big_array_reply_asks_for_a_click(respx_mock, session, leng
         await client.solve_cloudflare_turnstile_challenge(session, TARGET_URL, "0x4AAA")
 
     steps = [step["step"] for step in sent]
+    # Step 8 is told whether step 7 ran.
+    assert sent[-1]["is_click"] is clicks
     if not clicks:
         assert steps == [1, 10, 4, 5, 6, 8]
         assert sent[-1]["small_flow"] == "x" * length
