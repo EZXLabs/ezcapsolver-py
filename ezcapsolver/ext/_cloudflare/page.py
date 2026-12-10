@@ -196,7 +196,8 @@ def _read_address(pattern: re.Pattern[str], script: str, start: int, what: str) 
     """Decode the first string literal ``pattern`` captures after the options object.
 
     The search starts at ``start`` inside the whole script rather than in a
-    slice, so a word boundary there still sees the text before it.
+    slice, so a word boundary there still sees the text before it. The literal
+    must be a path on the page's own origin; see :func:`_is_site_path`.
     """
     found = pattern.search(script, start)
     if found is None:
@@ -207,7 +208,21 @@ def _read_address(pattern: re.Pattern[str], script: str, start: int, what: str) 
         raise _page_error(f"{what} cannot be read: {failure}") from None
     if error or not isinstance(address, str) or not address:
         raise _page_error(f"{what} is empty or not a string")
+    if not _is_site_path(address):
+        raise _page_error(f"{what} is not a path on the site")
     return address
+
+
+def _is_site_path(address: str) -> bool:
+    r"""Whether a page literal is a path on the page's own origin.
+
+    Both literals are appended to the origin as text, so they must start with a
+    single ``/``. Anything else moves the address off the site: ``@host`` turns
+    the origin into userinfo, ``.suffix`` or ``suffix`` extends its host, and
+    ``:port`` changes its port. A leading ``//`` or ``/\`` would name another
+    host to any URL resolver, such as a browser's.
+    """
+    return address.startswith("/") and not address.startswith(("//", "/\\"))
 
 
 def _page_error(detail: str) -> CloudflareError:

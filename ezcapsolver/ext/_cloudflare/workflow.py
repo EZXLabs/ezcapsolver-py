@@ -360,8 +360,8 @@ async def _jsd(
 ) -> CloudflareClearance:
     """The JSD or precursor challenge (``solve_jsd``, ``scrawl_jsd_page``).
 
-    Its script redirects once; step 11 reads where it leads, and the submission
-    it returns is posted back.
+    Its script redirects once, within the site's origin; step 11 reads where it
+    leads, and the submission it returns is posted back.
     """
     headers = browser.headers
     params = parse_jsd_params(page)
@@ -377,7 +377,15 @@ async def _jsd(
     location = redirect.headers.get("location")
     if not location:
         raise CloudflareError(f"the {kind.value} script redirect has no location")
-    script = await browser.get(urljoin(main_js, location), headers.jsd_script())
+    target = urljoin(main_js, location)
+    # Follow only a redirect that stays on the site's origin: one anywhere else
+    # could aim the session at any host, internal ones included, and hand what
+    # answers to step 11. Comparing text needs no second URL parser to agree
+    # with lkrequest's: every parser ends the authority at the slash after the
+    # origin.
+    if not target.startswith(f"{site.origin}/"):
+        raise CloudflareError(f"the {kind.value} script redirects off the site's origin")
+    script = await browser.get(target, headers.jsd_script())
 
     answer = await _step(
         solver,
