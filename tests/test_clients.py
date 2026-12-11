@@ -147,6 +147,16 @@ class TestAsynchronousTasks:
         assert solved.raw == READY_RECAPTCHA["solution"]
 
 
+#: A worker failure on the synchronous endpoint, carrying the task id.
+FAILED_SYNC_TASK = {
+    "errorId": 1,
+    "errorCode": "ERROR_CAPTCHA_UNSOLVABLE",
+    "errorDescription": "unsolvable",
+    "taskId": "sync-task-1",
+    "status": "error",
+}
+
+
 class TestSynchronousTasks:
     """sync_solve() reaches the synchronous endpoint for any type, not just some."""
 
@@ -219,6 +229,36 @@ class TestSynchronousTasks:
         )
 
         assert client.sync_solve(akamai()).task_id == "sync-task-1"
+
+    def test_a_failed_task_keeps_the_id_the_service_returned(self, client, respx_mock):
+        # A worker failure arrives over HTTP 200 and can carry the task id; whether it
+        # does depends on the stage the task failed at.
+        respx_mock.post(SYNC_TASK_URL).mock(return_value=httpx.Response(200, json=FAILED_SYNC_TASK))
+
+        with pytest.raises(ApiError) as excinfo:
+            client.sync_solve(akamai())
+        assert excinfo.value.error_code == "ERROR_CAPTCHA_UNSOLVABLE"
+        assert excinfo.value.task_id == "sync-task-1"
+
+    async def test_the_async_client_keeps_the_id_a_failed_task_returned(self, aclient, respx_mock):
+        respx_mock.post(SYNC_TASK_URL).mock(return_value=httpx.Response(200, json=FAILED_SYNC_TASK))
+
+        with pytest.raises(ApiError) as excinfo:
+            await aclient.sync_solve(akamai())
+        assert excinfo.value.task_id == "sync-task-1"
+
+    @pytest.mark.parametrize("task_id", [{}, {"taskId": ""}, {"taskId": None}])
+    def test_a_failure_without_a_task_id_reports_none(self, client, respx_mock, task_id):
+        # An error raised before the task exists carries no id.
+        respx_mock.post(SYNC_TASK_URL).mock(
+            return_value=httpx.Response(
+                500, json={"errorId": 1, "errorCode": "ERROR_ZERO_BALANCE"} | task_id
+            )
+        )
+
+        with pytest.raises(ApiError) as excinfo:
+            client.sync_solve(akamai())
+        assert excinfo.value.task_id is None
 
     def test_the_assigned_task_id_survives_the_raw_entry_point(self, client, respx_mock):
         # sync_solve_raw builds its own Solved, a second code path alongside
