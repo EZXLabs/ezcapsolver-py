@@ -45,17 +45,17 @@ Changelog = "https://github.com/EZXLabs/ezcapsolver-py/releases"
 
 [project.optional-dependencies]
 dd = [
-    "lkrequest>=0.3",
+    "lkrequest>=0.3.1",
 ]
 cf = [
     "json5>=0.17",
-    "lkrequest>=0.3",
+    "lkrequest>=0.3.1",
 ]
 
 [dependency-groups]
 dev = [
     "json5>=0.17",
-    "lkrequest>=0.3",
+    "lkrequest>=0.3.1",
     "mypy>=1.11",
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
@@ -112,11 +112,6 @@ python_version = "3.12"
 strict = true
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
-
-# lkrequest ships a typed stub but no py.typed marker; read the stub anyway.
-[[tool.mypy.overrides]]
-module = ["lkrequest", "lkrequest.*"]
-follow_untyped_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
