@@ -94,7 +94,9 @@ class ApiError(EzCaptchaError):
         error_code: Stable machine-readable code, such as ``ERROR_ZERO_BALANCE``.
         error_description: Human-readable description.
         request_id: Server-side request tracking identifier.
-        task_id: Set for errors that happen after a task was created.
+        task_id: The task the error belongs to, when known: a failed synchronous
+            task carries the id the service returned, which depends on the stage
+            it failed at, and polling attaches the id it polled.
         errors: Field-level validation errors, keyed by field path.
         http_status: The HTTP status that carried the error.
     """

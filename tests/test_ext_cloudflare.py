@@ -161,7 +161,16 @@ class TestAddress:
 
     @pytest.mark.parametrize(
         "raw",
-        ["ftp://example.com/", "not a url", "https://example.com:99999/", "https://a..b/"],
+        [
+            "ftp://example.com/",
+            "not a url",
+            "https://example.com:99999/",
+            "https://a..b/",
+            # urlsplit raises ValueError on these, which must not escape.
+            "https://[::1/",
+            "https://[example.com]/",
+            "https://a\u2100b.com/",
+        ],
     )
     def test_only_usable_http_addresses_are_accepted(self, raw):
         with pytest.raises(CloudflareError, match="target_url"):
@@ -400,7 +409,8 @@ class TestCached:
         fetch = Fetches()
 
         first, second = await asyncio.gather(cached.get(fetch), cached.get(fetch))
-        assert first == second == "v1"
+        assert first is second
+        assert first.value == "v1"
         assert fetch.count == 1
 
     async def test_a_failed_fetch_keeps_nothing(self):
@@ -408,7 +418,7 @@ class TestCached:
 
         with pytest.raises(CloudflareError):
             await cached.get(failing)
-        assert await cached.get(Fetches()) == "v1"
+        assert (await cached.get(Fetches())).value == "v1"
 
     async def test_a_discarded_answer_is_fetched_again_once(self):
         cached: Cached[str] = Cached()
@@ -419,8 +429,27 @@ class TestCached:
         replacement = await cached.get(fetch)
         # A second run that met the retired answer too keeps the replacement.
         cached.discard(retired)
-        assert replacement == await cached.get(fetch) == "v2"
+        assert await cached.get(fetch) is replacement
+        assert replacement.value == "v2"
         assert fetch.count == 2
+
+    async def test_a_replacement_equal_to_the_retired_answer_is_kept(self):
+        # A Turnstile version is often one letter, and CPython shares one object
+        # between equal single-character strings: only the box tells them apart.
+        cached: Cached[str] = Cached()
+        fetches = 0
+
+        async def same_letter() -> str:
+            nonlocal fetches
+            fetches += 1
+            return "b"
+
+        retired = await cached.get(same_letter)
+        cached.discard(retired)
+        replacement = await cached.get(same_letter)
+        cached.discard(retired)
+        assert await cached.get(same_letter) is replacement
+        assert fetches == 2
 
 
 # --------------------------------------------------------------------------
@@ -496,6 +525,7 @@ def session(monkeypatch: pytest.MonkeyPatch) -> FakeSession:
     """A fake lkrequest session the test fills in, and no pauses."""
     monkeypatch.setattr(workflow, "random_segment", lambda: "abc12")
     monkeypatch.setattr(workflow, "CLICK_DELAY", 0)
+    monkeypatch.setattr(workflow, "SMALL_FLOW_DELAY", 0)
     return FakeSession()
 
 
@@ -763,6 +793,11 @@ async def test_a_jsd_page_is_cleared(respx_mock, session, kind):
         (FakeResponse("script"), FakeResponse("ok"), "answered 200 instead of a redirect"),
         (FakeResponse(status=302), FakeResponse("ok"), "redirect has no location"),
         (
+            FakeResponse(status=302, headers={"location": "http://[::1"}),
+            FakeResponse("ok"),
+            "redirect 'http://\\[::1' is not a valid URL",
+        ),
+        (
             FakeResponse(status=302, headers={"location": "/next"}),
             FakeResponse("no", status=403),
             "rejected with status 403",
@@ -938,6 +973,25 @@ async def test_a_retired_browser_in_a_turnstile_run_is_dropped_too(respx_mock, s
         # ...but the browser is asked for again.
         assert (await client.cloudflare_browser()).user_agent == UA_158
     assert [step["step"] for step in sent] == [1, 10, 4, 1]
+
+
+async def test_step_8_waits_a_second_first(respx_mock, session, monkeypatch):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
+    sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
+    waits: list[tuple[float, list[int]]] = []
+
+    async def recording_sleep(delay: float) -> None:
+        """Note each wait with the steps sent before it, and skip the wait itself."""
+        waits.append((delay, [step["step"] for step in sent]))
+
+    monkeypatch.setattr(workflow, "SMALL_FLOW_DELAY", 1.0)
+    monkeypatch.setattr(workflow.asyncio, "sleep", recording_sleep)
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        await client.solve_cloudflare_turnstile_challenge(session, f"{SITE}/login", "0x4AAA")
+
+    # One second, after step 6 and right before step 8.
+    assert waits == [(1.0, [1, 10, 4, 5, 6])]
+    assert [step["step"] for step in sent] == [1, 10, 4, 5, 6, 8]
 
 
 async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, session):

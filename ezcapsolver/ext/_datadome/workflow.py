@@ -217,7 +217,10 @@ def _body(response: lkrequest.Response) -> str:
 
 def _checked_url(url: str, what: str) -> str:
     """Reject an address the workflow could not request."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError as error:
+        raise DataDomeError(f"{what} {url!r} is not a valid URL: {error}") from None
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise DataDomeError(f"{what} {url!r} is not an http(s) URL")
     return url

@@ -46,7 +46,11 @@ class SiteAddress:
     def parse(cls, raw: str, field: str) -> Self:
         """Check an http(s) address, naming ``field`` in the error."""
         website_url = with_path(raw)
-        parts = urlsplit(website_url)
+        try:
+            parts = urlsplit(website_url)
+        except ValueError as error:
+            # A malformed bracketed host, or a host NFKC would turn into a separator.
+            raise CloudflareError(f"{field} {raw!r} is not a valid URL: {error}") from None
         if parts.scheme not in _DEFAULT_PORTS or not parts.hostname:
             raise CloudflareError(f"{field} {raw!r} is not an http(s) URL")
         try:

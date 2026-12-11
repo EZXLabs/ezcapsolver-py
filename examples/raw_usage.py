@@ -52,7 +52,7 @@ async def unknown_task_type(client: AsyncEzCapSolverClient) -> None:
     print(f"Raw:        {solved.solution}")
 
     # The same type can go to the synchronous endpoint instead, which answers on the
-    # creating request and therefore returns no task ID.
+    # creating request, with no polling.
     solved = await client.sync_solve_raw("BrandNewSyncType", {"input": "..."})
     print(f"Raw:        {solved.solution}")
 

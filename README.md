@@ -156,7 +156,7 @@ assert solved.task_id is not None
 
 # The synchronous endpoint, answering on the creating request
 solved = client.sync_solve_recaptcha_v2_task_proxyless(url, site_key)
-assert solved.task_id is None  # the synchronous endpoint assigns no task ID
+assert solved.task_id is not None  # the synchronous endpoint assigns one too
 ```
 
 The same holds for the task-object form: `solve()` always polls, `sync_solve()` always uses the synchronous endpoint.

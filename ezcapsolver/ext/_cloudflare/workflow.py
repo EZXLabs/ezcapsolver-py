@@ -34,7 +34,7 @@ from .address import SiteAddress, random_segment, turnstile_page_url
 from .browser import Headers, HeaderSets
 from .models import CloudflareBrowser, CloudflareClearance, CloudflareTurnstileToken
 from .page import PageKind, challenge_token, classify, parse_challenge_page, parse_jsd_params
-from .versions import CloudflareVersions
+from .versions import CloudflareVersions, Kept
 
 logger = logging.getLogger("ezcapsolver")
 
@@ -44,6 +44,8 @@ BROWSER_REQUEST_TIMEOUT = 30.0
 CLICK_THRESHOLD_CHARS = 12_000
 #: Seconds to wait before the click step, as the reference flow does.
 CLICK_DELAY = 1.0
+#: Seconds to wait before step 8, the last step of every Turnstile.
+SMALL_FLOW_DELAY = 2.5
 #: Text of a challenge page, still there when a submission was not accepted.
 STILL_CHALLENGED = "Just a moment..."
 #: Error code of a step refusing the browser of step 1, which the service has retired.
@@ -95,6 +97,13 @@ async def cloudflare_browser(solver: SyncSolver, versions: CloudflareVersions) -
 
     See :meth:`ezcapsolver.AsyncEzCapSolverClient.cloudflare_browser`.
     """
+    return (await _kept_browser(solver, versions)).value
+
+
+async def _kept_browser(
+    solver: SyncSolver, versions: CloudflareVersions
+) -> Kept[CloudflareBrowser]:
+    """Return the browser to present, in the box a run drops it by once it is retired."""
     return await versions.browser.get(lambda: _fetch_browser(solver))
 
 
@@ -114,15 +123,15 @@ async def solve_cloudflare_challenge(
     if kind is PageKind.PLAIN:
         logger.info("cloudflare did not challenge the page")
         return None
-    identity = await cloudflare_browser(solver, versions)
-    browser = Browser(session, identity)
+    kept = await _kept_browser(solver, versions)
+    browser = Browser(session, kept.value)
     try:
         if kind is PageKind.CHALLENGE:
             clearance = await _challenge(solver, browser, site, html)
         else:
             clearance = await _jsd(solver, browser, site, html, kind)
     except ApiError as error:
-        _forget_retired_browser(versions, identity, error)
+        _forget_retired_browser(versions, kept, error)
         raise
     logger.info("cloudflare challenge passed, cookies=%d", len(clearance.cookies))
     return clearance
@@ -143,33 +152,33 @@ async def solve_cloudflare_turnstile_challenge(
     See :meth:`ezcapsolver.AsyncEzCapSolverClient.solve_cloudflare_turnstile_challenge`.
     """
     site = SiteAddress.parse(website_url, "website_url")
-    identity = await cloudflare_browser(solver, versions)
-    browser = Browser(session, identity)
+    kept = await _kept_browser(solver, versions)
+    browser = Browser(session, kept.value)
     widget = _StandaloneTurnstile(website_key, action, cdata)
     try:
         token = await _turnstile_token(solver, versions, browser, site, widget)
     except ApiError as error:
-        _forget_retired_browser(versions, identity, error)
+        _forget_retired_browser(versions, kept, error)
         raise
     logger.info("cloudflare turnstile token issued")
-    return CloudflareTurnstileToken(token=token, browser=identity)
+    return CloudflareTurnstileToken(token=token, browser=kept.value)
 
 
 def _forget_retired_browser(
-    versions: CloudflareVersions, identity: CloudflareBrowser, error: ApiError
+    versions: CloudflareVersions, kept: Kept[CloudflareBrowser], error: ApiError
 ) -> None:
-    """Drop ``identity`` when ``error`` reports it retired.
+    """Drop the browser in ``kept`` when ``error`` reports it retired.
 
     The session belongs to the caller, so only the caller can start over with a
     new browser; the next ``cloudflare_browser()`` asks step 1 for one.
     """
     if error.error_code != UA_NOT_SUPPORTED:
         return
-    versions.browser.discard(identity)
+    versions.browser.discard(kept)
     logger.warning(
         "the service no longer supports the cloudflare browser %r; "
         "the next cloudflare_browser() asks step 1 for a new one",
-        identity.user_agent,
+        kept.value.user_agent,
     )
 
 
@@ -188,22 +197,22 @@ async def _turnstile_token(
     """
     version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
     try:
-        return await _standalone_turnstile(solver, browser, site, widget, version)
+        return await _standalone_turnstile(solver, browser, site, widget, version.value)
     except ApiError as error:
         if not _forget_retired_version(versions, version, error, retrying=True):
             raise
     version = await versions.turnstile_version.get(lambda: _fetch_turnstile_version(solver))
     try:
-        return await _standalone_turnstile(solver, browser, site, widget, version)
+        return await _standalone_turnstile(solver, browser, site, widget, version.value)
     except ApiError as error:
         _forget_retired_version(versions, version, error, retrying=False)
         raise
 
 
 def _forget_retired_version(
-    versions: CloudflareVersions, version: str, error: ApiError, *, retrying: bool
+    versions: CloudflareVersions, version: Kept[str], error: ApiError, *, retrying: bool
 ) -> bool:
-    """Drop ``version`` when ``error`` reports it retired, and tell whether it did."""
+    """Drop the kept ``version`` when ``error`` reports it retired, and tell whether it did."""
     if error.error_code != TURNSTILE_VERSION_NOT_SUPPORTED:
         return False
     versions.turnstile_version.discard(version)
@@ -211,13 +220,13 @@ def _forget_retired_version(
         logger.warning(
             "the service no longer supports the kept Turnstile version %r; "
             "asking step 10 again and retrying the widget once",
-            version,
+            version.value,
         )
     else:
         logger.warning(
             "the service no longer supports the Turnstile version %r either; "
             "the next run asks step 10 again",
-            version,
+            version.value,
         )
     return True
 
@@ -377,7 +386,12 @@ async def _jsd(
     location = redirect.headers.get("location")
     if not location:
         raise CloudflareError(f"the {kind.value} script redirect has no location")
-    target = urljoin(main_js, location)
+    try:
+        target = urljoin(main_js, location)
+    except ValueError as error:
+        raise CloudflareError(
+            f"the {kind.value} script redirect {location!r} is not a valid URL: {error}"
+        ) from None
     # Follow only a redirect that stays on the site's origin: one anywhere else
     # could aim the session at any host, internal ones included, and hand what
     # answers to step 11. Comparing text needs no second URL parser to agree
@@ -442,6 +456,7 @@ async def _turnstile(
         if isinstance(widget, _EmbeddedTurnstile)
         else {}
     )
+    await asyncio.sleep(SMALL_FLOW_DELAY)
     final = await _step(
         solver,
         CloudflareTask(

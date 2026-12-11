@@ -84,7 +84,12 @@ def read_verdict(body: str, target_url: str) -> DataDomeCookie:
 def _rejection(verdict: dict[str, Any]) -> DataDomeError:
     """Explain why a submission brought back no cookie."""
     view = _text(verdict, "view")
-    marker = parse_qs(urlsplit(_text(verdict, "url")).query).get("t", [""])[0]
+    try:
+        query = urlsplit(_text(verdict, "url")).query
+    except ValueError:
+        # An address that does not parse carries no ban marker to read.
+        query = ""
+    marker = parse_qs(query).get("t", [""])[0]
     if view == CAPTCHA_VIEW and marker == BANNED_MARKER:
         return DataDomeBlockedError("the submission was answered with a ban (t=bv)")
     return DataDomeError(f"the challenge was not passed (view {view!r})")

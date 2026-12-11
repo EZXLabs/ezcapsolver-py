@@ -145,10 +145,14 @@ def parse_response(status: int, body: bytes) -> dict[str, Any]:
     # Treating a nonempty errorCode as another failure signal could reject a solved task if
     # success codes are added later. Every server-defined error already has a nonzero errorId.
     if int(parsed.get("errorId", 0) or 0) != 0:
+        # A failed synchronous task may come back with the id it was given, depending on
+        # the stage it failed at. A failed poll echoes none, and polling attaches its own.
+        task_id = parsed.get("taskId")
         raise ApiError(
             error_code=parsed.get("errorCode"),
             error_description=parsed.get("errorDescription"),
             request_id=parsed.get("requestId"),
+            task_id=task_id if isinstance(task_id, str) and task_id else None,
             errors=parsed.get("errors") or {},
             http_status=status,
         )
