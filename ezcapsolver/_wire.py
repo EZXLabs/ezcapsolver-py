@@ -5,9 +5,10 @@ The service uses camelCase, with occasional irregular spellings such as
 :func:`wire`, and every model shares one :meth:`Model.to_dict` /
 :meth:`Model.from_dict` implementation.
 
-There is deliberately no type validation here: Python is duck-typed, a missing
-required field already fails in the dataclass constructor, and a hand-rolled
-validator would only grow into half of pydantic with nobody maintaining it.
+There is deliberately no type validation here: Python is duck-typed, and a
+hand-rolled validator would only grow into half of pydantic with nobody
+maintaining it. Decoding counts a null value as absent, so either way the field
+takes its default, and a field without one fails in the dataclass constructor.
 """
 
 from __future__ import annotations
@@ -139,10 +140,12 @@ class Model:
     def from_dict(cls, data: Mapping[str, Any]) -> Self:
         """Decode from a wire dictionary, collecting unknown keys into ``extra``.
 
+        A null value counts as absent, so the field takes its default.
+
         Raises:
-            SolutionDecodeError: The data is not an object, or a required field
-                is missing. The raw value travels with the error, since that is
-                exactly what diagnosing the failure needs.
+            SolutionDecodeError: The data is not an object, or a field without a
+                default is missing or null. The raw value travels with the error,
+                since that is exactly what diagnosing the failure needs.
         """
         if not isinstance(data, Mapping):
             raise SolutionDecodeError(
@@ -152,7 +155,9 @@ class Model:
         specs = cls._specs()
         known = {spec.wire for spec in specs if not spec.is_extra}
         kwargs = {
-            spec.name: data[spec.wire] for spec in specs if not spec.is_extra and spec.wire in data
+            spec.name: data[spec.wire]
+            for spec in specs
+            if not spec.is_extra and data.get(spec.wire) is not None
         }
         for spec in specs:
             if spec.is_extra:

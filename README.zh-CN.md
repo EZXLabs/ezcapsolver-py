@@ -683,7 +683,7 @@ solved.solution.extra  # 本版本没建模的字段
 solved.raw  # worker 返回的原始 JSON
 ```
 
-worker 少给某个字段不会导致解码失败。在传输层，「响应里没有 `solution` 字段」与「`solution` 的值是 JSON `null`」也是分得开的：
+worker 少给某个字段、或者给了 `null`，都不会导致解码失败：该字段取默认值（空字符串、空表或 `None`），服务端改了名的字段会出现在 `extra` 里。在传输层，「响应里没有 `solution` 字段」与「`solution` 的值是 JSON `null`」也是分得开的：
 
 ```python
 from ezcapsolver import MISSING
