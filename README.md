@@ -686,7 +686,7 @@ solved.solution.extra  # fields this release does not model
 solved.raw  # the raw JSON the worker returned
 ```
 
-A field the worker omits does not break decoding. At the transport level, "the response had no `solution` field" stays distinguishable from "`solution` was JSON `null`":
+A field the worker omits or sets to `null` does not break decoding: it takes its default (an empty string or map, or `None`), and a field the service renamed shows up in `extra`. At the transport level, "the response had no `solution` field" stays distinguishable from "`solution` was JSON `null`":
 
 ```python
 from ezcapsolver import MISSING

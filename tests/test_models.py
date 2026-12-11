@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+import ezcapsolver.solutions
 import ezcapsolver.tasks
 from ezcapsolver import (
     AkamaiSBSDSolution,
@@ -421,11 +422,19 @@ class TestSolutionDecoding:
             CloudflareTurnstileScript.from_solution(incomplete)
         assert excinfo.value.raw == {"payload": {"s": 4}, "encodePayload": "enc"}
 
-    def test_a_missing_required_field_raises_with_the_raw_value(self):
-        with pytest.raises(SolutionDecodeError) as excinfo:
-            IncapsulaSolution.from_dict({"status": 200})
-        # Debugging depends on the raw value, so it must be preserved on the exception.
-        assert excinfo.value.raw == {"status": 200}
+    @pytest.mark.parametrize(
+        "model", [getattr(ezcapsolver.solutions, name) for name in ezcapsolver.solutions.__all__]
+    )
+    def test_a_missing_or_null_field_decodes_to_its_default(self, model):
+        # The service can reshape a solution without notice, so no field may fail decoding.
+        nulls = {spec.wire: None for spec in model._specs() if not spec.is_extra}
+        assert model.from_dict({}) == model()
+        assert model.from_dict(nulls) == model()
+
+    def test_a_renamed_field_still_reaches_the_caller(self):
+        solution = IncapsulaSolution.from_dict({"status": 200, "sensor": "s"})
+        assert solution.data == ""
+        assert solution.extra == {"sensor": "s"}
 
     def test_a_non_object_solution_raises(self):
         with pytest.raises(SolutionDecodeError):

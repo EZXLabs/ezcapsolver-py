@@ -3,6 +3,10 @@
 Each task family has its own field shape, so nothing has to guess at a token.
 Every model carries an ``extra`` mapping that catches unmodelled keys, which
 makes typed decoding lossless: a worker that adds a field does not lose it.
+
+Every field has a default. The service can reshape a solution without notice,
+so a field the worker leaves out or sets to null decodes to its default instead
+of failing, and a field it renamed still reaches the caller through ``extra``.
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ class ReCaptchaSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    token: str = wire("gRecaptchaResponse")
+    token: str = wire("gRecaptchaResponse", default="")
     sec_ch_ua: str = wire("sec_ch_ua", default="")
     user_agent: str = wire("user_agent", default="")
     extra: dict[str, Any] = extra()
@@ -57,7 +61,7 @@ class FunCaptchaSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    token: str = wire()
+    token: str = wire(default="")
     extra: dict[str, Any] = extra()
 
 
@@ -101,7 +105,7 @@ class CloudflareTurnstileSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    token: str = wire()
+    token: str = wire(default="")
     header: dict[str, str] = wire(default_factory=dict)
     extra: dict[str, Any] = extra()
 
@@ -210,7 +214,7 @@ class HCaptchaSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    generated_pass_uuid: str = wire("generated_pass_UUID")
+    generated_pass_uuid: str = wire("generated_pass_UUID", default="")
     ua: str | None = wire(default=None)
     lang: str | None = wire(default=None)
     extra: dict[str, Any] = extra()
@@ -232,7 +236,7 @@ class PerimeterXSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    px3: str = wire("_px3")
+    px3: str = wire("_px3", default="")
     pxvid: str = wire("_pxvid", default="")
     pxde: str = wire("_pxde", default="")
     extra: dict[str, Any] = extra()
@@ -250,7 +254,7 @@ class AkamaiWebSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    payload: str = wire()
+    payload: str = wire(default="")
     encodedata: str = wire(default="")
     extra: dict[str, Any] = extra()
 
@@ -266,7 +270,7 @@ class AkamaiSBSDSolution(Model):
         extra: Worker fields this release does not model.
     """
 
-    payload: str = wire()
+    payload: str = wire(default="")
     bm_lso_time: str | None = wire("bm_lso_time", default=None)
     extra: dict[str, Any] = extra()
 
@@ -334,7 +338,7 @@ class IncapsulaSolution(Model):
     """
 
     status: int | None = wire(default=None)
-    data: str = wire()
+    data: str = wire(default="")
     extra: dict[str, Any] = extra()
 
 
