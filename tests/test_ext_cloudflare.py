@@ -525,6 +525,7 @@ def session(monkeypatch: pytest.MonkeyPatch) -> FakeSession:
     """A fake lkrequest session the test fills in, and no pauses."""
     monkeypatch.setattr(workflow, "random_segment", lambda: "abc12")
     monkeypatch.setattr(workflow, "CLICK_DELAY", 0)
+    monkeypatch.setattr(workflow, "SMALL_FLOW_DELAY", 0)
     return FakeSession()
 
 
@@ -972,6 +973,25 @@ async def test_a_retired_browser_in_a_turnstile_run_is_dropped_too(respx_mock, s
         # ...but the browser is asked for again.
         assert (await client.cloudflare_browser()).user_agent == UA_158
     assert [step["step"] for step in sent] == [1, 10, 4, 1]
+
+
+async def test_step_8_waits_a_second_first(respx_mock, session, monkeypatch):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
+    sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
+    waits: list[tuple[float, list[int]]] = []
+
+    async def recording_sleep(delay: float) -> None:
+        """Note each wait with the steps sent before it, and skip the wait itself."""
+        waits.append((delay, [step["step"] for step in sent]))
+
+    monkeypatch.setattr(workflow, "SMALL_FLOW_DELAY", 1.0)
+    monkeypatch.setattr(workflow.asyncio, "sleep", recording_sleep)
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        await client.solve_cloudflare_turnstile_challenge(session, f"{SITE}/login", "0x4AAA")
+
+    # One second, after step 6 and right before step 8.
+    assert waits == [(1.0, [1, 10, 4, 5, 6])]
+    assert [step["step"] for step in sent] == [1, 10, 4, 5, 6, 8]
 
 
 async def test_a_turnstile_run_returns_the_step_8_token(respx_mock, session):

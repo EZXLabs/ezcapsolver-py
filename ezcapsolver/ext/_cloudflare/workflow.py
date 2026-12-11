@@ -44,6 +44,8 @@ BROWSER_REQUEST_TIMEOUT = 30.0
 CLICK_THRESHOLD_CHARS = 12_000
 #: Seconds to wait before the click step, as the reference flow does.
 CLICK_DELAY = 1.0
+#: Seconds to wait before step 8, the last step of every Turnstile.
+SMALL_FLOW_DELAY = 2.5
 #: Text of a challenge page, still there when a submission was not accepted.
 STILL_CHALLENGED = "Just a moment..."
 #: Error code of a step refusing the browser of step 1, which the service has retired.
@@ -454,6 +456,7 @@ async def _turnstile(
         if isinstance(widget, _EmbeddedTurnstile)
         else {}
     )
+    await asyncio.sleep(SMALL_FLOW_DELAY)
     final = await _step(
         solver,
         CloudflareTask(
