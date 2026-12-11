@@ -409,7 +409,8 @@ class TestCached:
         fetch = Fetches()
 
         first, second = await asyncio.gather(cached.get(fetch), cached.get(fetch))
-        assert first == second == "v1"
+        assert first is second
+        assert first.value == "v1"
         assert fetch.count == 1
 
     async def test_a_failed_fetch_keeps_nothing(self):
@@ -417,7 +418,7 @@ class TestCached:
 
         with pytest.raises(CloudflareError):
             await cached.get(failing)
-        assert await cached.get(Fetches()) == "v1"
+        assert (await cached.get(Fetches())).value == "v1"
 
     async def test_a_discarded_answer_is_fetched_again_once(self):
         cached: Cached[str] = Cached()
@@ -428,8 +429,27 @@ class TestCached:
         replacement = await cached.get(fetch)
         # A second run that met the retired answer too keeps the replacement.
         cached.discard(retired)
-        assert replacement == await cached.get(fetch) == "v2"
+        assert await cached.get(fetch) is replacement
+        assert replacement.value == "v2"
         assert fetch.count == 2
+
+    async def test_a_replacement_equal_to_the_retired_answer_is_kept(self):
+        # A Turnstile version is often one letter, and CPython shares one object
+        # between equal single-character strings: only the box tells them apart.
+        cached: Cached[str] = Cached()
+        fetches = 0
+
+        async def same_letter() -> str:
+            nonlocal fetches
+            fetches += 1
+            return "b"
+
+        retired = await cached.get(same_letter)
+        cached.discard(retired)
+        replacement = await cached.get(same_letter)
+        cached.discard(retired)
+        assert await cached.get(same_letter) is replacement
+        assert fetches == 2
 
 
 # --------------------------------------------------------------------------
