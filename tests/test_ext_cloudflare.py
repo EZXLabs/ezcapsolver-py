@@ -975,22 +975,42 @@ async def test_a_retired_browser_in_a_turnstile_run_is_dropped_too(respx_mock, s
     assert [step["step"] for step in sent] == [1, 10, 4, 1]
 
 
-async def test_step_8_waits_a_second_first(respx_mock, session, monkeypatch):
-    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
-    sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
+def record_waits(
+    monkeypatch: pytest.MonkeyPatch, sent: list[dict[str, Any]]
+) -> list[tuple[float, list[int]]]:
+    """Note each wait with the steps sent before it, and skip the wait itself."""
     waits: list[tuple[float, list[int]]] = []
 
     async def recording_sleep(delay: float) -> None:
-        """Note each wait with the steps sent before it, and skip the wait itself."""
         waits.append((delay, [step["step"] for step in sent]))
 
     monkeypatch.setattr(workflow, "SMALL_FLOW_DELAY", 1.0)
     monkeypatch.setattr(workflow.asyncio, "sleep", recording_sleep)
+    return waits
+
+
+async def test_a_challenge_page_waits_before_step_8(respx_mock, session, monkeypatch):
+    serve_challenge(session, FakeResponse("<html>welcome</html>"))
+    sent = mock_api(respx_mock, CHALLENGE_ANSWERS)
+    waits = record_waits(monkeypatch, sent)
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        await client.solve_cloudflare_challenge(session, SITE, CHALLENGE_PAGE)
+
+    # After step 6 and right before step 8.
+    assert waits == [(1.0, [1, 2, 3, 4, 5, 6])]
+    assert [step["step"] for step in sent] == [1, 2, 3, 4, 5, 6, 8, 9]
+
+
+async def test_a_standalone_turnstile_goes_straight_to_step_8(respx_mock, session, monkeypatch):
+    serve_turnstile(session, TURNSTILE_PAGE_URL, "big-array-reply")
+    sent = mock_api(respx_mock, {1: IDENTITY, 10: {"now_version": "b"}, **turnstile_answers("tok")})
+    waits = record_waits(monkeypatch, sent)
+
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         await client.solve_cloudflare_turnstile_challenge(session, f"{SITE}/login", "0x4AAA")
 
-    # One second, after step 6 and right before step 8.
-    assert waits == [(1.0, [1, 10, 4, 5, 6])]
+    assert waits == []
     assert [step["step"] for step in sent] == [1, 10, 4, 5, 6, 8]
 
 
