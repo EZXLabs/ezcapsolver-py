@@ -156,7 +156,7 @@ assert solved.task_id is not None
 
 # 同步端点，一次请求拿结果
 solved = client.sync_solve_recaptcha_v2_task_proxyless(url, site_key)
-assert solved.task_id is None  # 同步端点不分配任务 ID
+assert solved.task_id is not None  # 同步端点同样分配任务 ID
 ```
 
 传任务对象的写法同理，`solve()` 恒轮询，`sync_solve()` 恒走同步端点：

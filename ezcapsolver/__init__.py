@@ -4,7 +4,7 @@ Python client library for the EzCaptchaSolver service. The synchronous and
 asynchronous clients share models and error types, and all 24 task types go
 through one ``solve()`` — the task object carries its own type and solution
 shape. ``sync_solve()`` runs any of them on the service's synchronous endpoint
-instead, returning the same thing without a task ID.
+instead, returning the same thing without polling.
 
 Example:
     >>> from ezcapsolver import EzCapSolverClient, ReCaptchaV2Task
