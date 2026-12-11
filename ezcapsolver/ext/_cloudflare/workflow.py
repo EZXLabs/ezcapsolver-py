@@ -377,7 +377,12 @@ async def _jsd(
     location = redirect.headers.get("location")
     if not location:
         raise CloudflareError(f"the {kind.value} script redirect has no location")
-    target = urljoin(main_js, location)
+    try:
+        target = urljoin(main_js, location)
+    except ValueError as error:
+        raise CloudflareError(
+            f"the {kind.value} script redirect {location!r} is not a valid URL: {error}"
+        ) from None
     # Follow only a redirect that stays on the site's origin: one anywhere else
     # could aim the session at any host, internal ones included, and hand what
     # answers to step 11. Comparing text needs no second URL parser to agree

@@ -161,7 +161,16 @@ class TestAddress:
 
     @pytest.mark.parametrize(
         "raw",
-        ["ftp://example.com/", "not a url", "https://example.com:99999/", "https://a..b/"],
+        [
+            "ftp://example.com/",
+            "not a url",
+            "https://example.com:99999/",
+            "https://a..b/",
+            # urlsplit raises ValueError on these, which must not escape.
+            "https://[::1/",
+            "https://[example.com]/",
+            "https://a\u2100b.com/",
+        ],
     )
     def test_only_usable_http_addresses_are_accepted(self, raw):
         with pytest.raises(CloudflareError, match="target_url"):
@@ -762,6 +771,11 @@ async def test_a_jsd_page_is_cleared(respx_mock, session, kind):
     [
         (FakeResponse("script"), FakeResponse("ok"), "answered 200 instead of a redirect"),
         (FakeResponse(status=302), FakeResponse("ok"), "redirect has no location"),
+        (
+            FakeResponse(status=302, headers={"location": "http://[::1"}),
+            FakeResponse("ok"),
+            "redirect 'http://\\[::1' is not a valid URL",
+        ),
         (
             FakeResponse(status=302, headers={"location": "/next"}),
             FakeResponse("no", status=403),

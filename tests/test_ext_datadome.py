@@ -234,6 +234,11 @@ class TestVerdict:
         with pytest.raises(DataDomeError) as excinfo:
             read_verdict(rejected, TARGET_URL)
         assert not isinstance(excinfo.value, DataDomeBlockedError)
+        # An address urlsplit cannot parse carries no ban marker, and no ValueError.
+        unreadable = json.dumps({"view": "captcha", "url": "https://[::1/captcha/?t=bv"})
+        with pytest.raises(DataDomeError) as excinfo:
+            read_verdict(unreadable, TARGET_URL)
+        assert not isinstance(excinfo.value, DataDomeBlockedError)
         with pytest.raises(DataDomeError):
             read_verdict("<html>oops</html>", TARGET_URL)
 
@@ -425,6 +430,7 @@ async def test_unusable_inputs_fail_before_any_request(respx_mock):
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         for bad in (
             challenge(target_url="shop.example.com/signup"),
+            challenge(target_url="https://[::1/signup"),
             challenge(user_agent="Mozilla/5.0 Firefox/133.0"),
             challenge(user_agent="Mozilla/5.0 Chrome/120.0.0.0"),
             challenge(proxy="not a url"),
@@ -432,6 +438,18 @@ async def test_unusable_inputs_fail_before_any_request(respx_mock):
             with pytest.raises(DataDomeError):
                 await client.solve_data_dome_challenge(bad)
     assert sent == []
+
+
+async def test_a_challenge_url_that_does_not_parse_ends_the_run(respx_mock, browser):
+    browser.pages[("GET", TARGET_URL)] = INTERCEPTED_PAGE
+    sent = mock_api(respx_mock, {"1": {"url": "https://[::1/captcha/"}})
+
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(DataDomeError, match="step one challenge url"):
+            await client.solve_data_dome_challenge(challenge())
+
+    assert [task["step"] for task in sent] == ["1"]
+    assert browser.closed
 
 
 async def test_a_failed_browser_request_is_wrapped(monkeypatch):
