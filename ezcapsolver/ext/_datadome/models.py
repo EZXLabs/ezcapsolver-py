@@ -22,7 +22,7 @@ class DataDomeChallenge:
         user_agent: Browser ``User-Agent`` sent with every browser-side request.
             Its ``Chrome/<major>`` version also selects the TLS fingerprint, so
             it must name a Chrome release with a fingerprint preset: 131, or 144
-            to 158.
+            to 159.
         proxy: Proxy for every browser-side request, such as
             ``http://user:pass@host:port``. ``None`` means a direct connection.
             Calls to the EzCaptchaSolver API do not use it; they follow the

@@ -144,7 +144,7 @@ def open_session(profile: BrowserProfile, proxy: str | None) -> lkrequest.Sessio
     preset = getattr(lkrequest.Client, f"chrome_{profile.chrome_major}", None)
     if preset is None:
         raise DataDomeError(
-            f"no TLS fingerprint for Chrome {profile.chrome_major}; use 131, or 144 to 158"
+            f"no TLS fingerprint for Chrome {profile.chrome_major}; use 131, or 144 to 159"
         )
     client: lkrequest.Client = preset()
     try:
