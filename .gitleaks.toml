@@ -1,0 +1,101 @@
+# Secret scanning rules for gitleaks: the built-in rules plus project rules for
+# EzCaptcha API keys, UUIDs and real-looking proxies. Used by the pre-commit hook
+# and the CI `secrets` job. CONTRIBUTING.md lists the placeholders that pass.
+title = "ezcapsolver-py"
+
+[extend]
+useDefault = true
+
+# --- Project rules -------------------------------------------------------------
+
+[[rules]]
+id = "ezcaptcha-api-key"
+description = "EzCaptcha API key"
+# Older keys are 32 hex digits followed by 6 decimal digits; newer keys are
+# "EZ-" followed by 32 hex digits.
+regex = '''(?i)\b(?:ez-[0-9a-f]{32}|[0-9a-f]{32}[0-9]{6})\b'''
+
+[[rules]]
+id = "uuid"
+description = "UUID literal"
+regex = '''(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b'''
+
+[[rules]]
+id = "hex32"
+description = "32-digit hex literal, such as a UUID without hyphens"
+regex = '''(?i)\b[0-9a-f]{32}\b'''
+
+[[rules]]
+id = "proxy-url-credentials"
+description = "Proxy URL carrying credentials"
+regex = '''(?i)\b(?:https?|socks4a?|socks5h?)://[^\s:@/'"<>]+:([^\s@/'"<>]+)@(?:[a-z0-9-]+\.)+[a-z0-9-]+(?::[0-9]{1,5})?'''
+secretGroup = 1
+keywords = ["://"]
+
+[[rules]]
+id = "proxy-host-port-user-pass"
+description = "Proxy in host:port:user:pass form"
+regex = '''(?i)\b(?:[a-z0-9-]+\.)+[a-z0-9-]+:[0-9]{2,5}:[^\s:'"]+:([^\s:'"]+)'''
+secretGroup = 1
+
+[[rules]]
+id = "public-ipv4"
+description = "Public IPv4 address, possibly a real proxy"
+regex = '''\b((?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3})\b'''
+secretGroup = 1
+
+# --- Allowlists ----------------------------------------------------------------
+
+# Captcha site keys are embedded in public web pages by design.
+[[allowlists]]
+description = "Public captcha site keys"
+targetRules = ["generic-api-key", "uuid"]
+regexTarget = "line"
+regexes = ['''(?i)\b(?:website_?key|site_?key)\b''']
+
+# A test that needs a key-shaped value uses all zeros.
+[[allowlists]]
+description = "Placeholder API keys"
+targetRules = ["ezcaptcha-api-key", "hex32"]
+regexes = ['''(?i)^(?:ez-)?0{32}(?:[0-9]{6})?$''']
+
+# ezcaptcha-api-key already reports an EZ- key; do not report its hex part again.
+[[allowlists]]
+description = "Hex part of an EZ- key"
+targetRules = ["hex32"]
+regexTarget = "line"
+regexes = ['''(?i)\bez-[0-9a-f]{32}\b''']
+
+# A test that needs a UUID uses a nil-prefixed one.
+[[allowlists]]
+description = "Placeholder UUIDs"
+targetRules = ["uuid"]
+regexes = ['''^00000000-0000-0000-0000-[0-9a-f]{12}$''']
+
+[[allowlists]]
+description = "Well-known hashes"
+targetRules = ["hex32"]
+regexes = ['''^d41d8cd98f00b204e9800998ecf8427e$''']  # MD5 of the empty string
+
+# Documentation hosts (RFC 2606, RFC 5737) and loopback.
+[[allowlists]]
+description = "Documentation and loopback proxy hosts"
+targetRules = ["proxy-url-credentials", "proxy-host-port-user-pass"]
+regexTarget = "match"
+regexes = [
+  '''(?i)(?:^|[@.])example\.(?:com|net|org)(?::|$)''',
+  '''(?i)\.(?:example|test|invalid|localhost)(?::|$)''',
+  '''(?:^|@)(?:127\.[0-9.]+|192\.0\.2\.[0-9]+|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+)(?::|$)''',
+]
+
+[[allowlists]]
+description = "Private, loopback, documentation and version-like IPv4"
+targetRules = ["public-ipv4"]
+regexes = [
+  '''^(?:0|10|127)\.''',
+  '''^192\.168\.''',
+  '''^172\.(?:1[6-9]|2[0-9]|3[01])\.''',
+  '''^169\.254\.''',
+  '''^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.''',
+  '''^[0-9]+\.0\.0\.0$''',  # Chrome's reduced User-Agent versions, e.g. 131.0.0.0
+]

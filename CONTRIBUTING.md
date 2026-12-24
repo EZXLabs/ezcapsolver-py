@@ -30,11 +30,13 @@ uv run pytest -q
 ```
 
 CI additionally runs a spell check (`typos`), a dependency audit
-(`pip-audit`) and a packaging smoke test. To reproduce them locally:
+(`pip-audit`), a secret scan (`gitleaks`) and a packaging smoke test. To
+reproduce them locally:
 
 ```bash
 uvx typos
 uv run --with pip-audit pip-audit
+gitleaks git --redact .   # needs the gitleaks binary
 uv build && uvx twine check dist/*
 ```
 
@@ -68,6 +70,24 @@ tells callers a contract exists when it does not.
 - Tests never touch the network — use the `respx_mock` fixture. Note that
   `@respx.mock` applied to a *class* silently prevents pytest from collecting
   its tests.
+
+## Secrets and Placeholders
+
+The `gitleaks` hook and the CI secret scan reject API keys, UUIDs and
+real-looking proxies (rules in `.gitleaks.toml`). Docs, examples and tests use
+placeholders only:
+
+- API key: `YOUR_API_KEY`, or all zeros (`EZ-00000000000000000000000000000000`)
+  when a test needs the real shape.
+- UUID: `00000000-0000-0000-0000-000000000001`.
+- Proxy: `user:pass` credentials on an RFC 2606 host (`proxy.example.com`,
+  `*.test`, `*.invalid`), an RFC 5737 address (`192.0.2.0/24`, `198.51.100.0/24`,
+  `203.0.113.0/24`) or loopback.
+
+A value that is public by design, such as a captcha site key, may stay; mark
+the line with `# gitleaks:allow` if a rule still flags it. If a real secret was
+committed, revoke it first, since rewriting history does not unpublish it, then
+add its fingerprint to `.gitleaksignore`.
 
 ## Pull Requests
 
