@@ -13,15 +13,23 @@ if TYPE_CHECKING:
     from ..responses import Solved
     from ..tasks import Task
     from ._cloudflare import CloudflareBrowser, CloudflareClearance, CloudflareTurnstileToken
-    from ._cloudflare.versions import CloudflareVersions
+    from ._cloudflare.workflow import CloudflareVersions
     from ._datadome import DataDomeChallenge, DataDomeCookie
 
 #: The extra that installs what the DataDome workflow needs.
 _DATADOME_EXTRA = "ezcapsolver-py[dd]"
+#: The modules of that extra the DataDome workflow imports.
+_DATADOME_MODULES = frozenset({"lkrequest"})
+#: What a caller without that extra is told.
+_DATADOME_MISSING = f"the DataDome workflow needs lkrequest; install {_DATADOME_EXTRA}"
 #: The extra that installs what the Cloudflare workflows need.
 _CLOUDFLARE_EXTRA = "ezcapsolver-py[cf]"
 #: The modules of that extra the Cloudflare workflows import.
-_CLOUDFLARE_MODULES = frozenset({"json5", "lkrequest"})
+_CLOUDFLARE_MODULES = frozenset({"json5", "lkrequest", "zstandard"})
+#: What a caller without that extra is told.
+_CLOUDFLARE_MISSING = (
+    f"the Cloudflare workflows need lkrequest, json5 and zstandard; install {_CLOUDFLARE_EXTRA}"
+)
 
 
 class AsyncWorkflows(BaseClient):
@@ -79,14 +87,11 @@ class AsyncWorkflows(BaseClient):
                 failed as it would from ``sync_solve``.
         """
         try:
-            from ._datadome.workflow import solve_data_dome
+            from ._datadome.workflow import solve_data_dome_challenge
         except ModuleNotFoundError as error:
-            if error.name != "lkrequest":
-                raise
-            raise EzCaptchaError(
-                f"the DataDome workflow needs lkrequest; install {_DATADOME_EXTRA}"
-            ) from error
-        return await solve_data_dome(self, challenge)
+            _raise_if_extra_missing(error, _DATADOME_MODULES, _DATADOME_MISSING)
+            raise
+        return await solve_data_dome_challenge(self, challenge)
 
     async def cloudflare_browser(self) -> CloudflareBrowser:
         """Return the browser the Cloudflare workflows present, asking step 1 the first time.
@@ -108,7 +113,7 @@ class AsyncWorkflows(BaseClient):
         try:
             from ._cloudflare.workflow import cloudflare_browser
         except ModuleNotFoundError as error:
-            _require_cloudflare_extra(error)
+            _raise_if_extra_missing(error, _CLOUDFLARE_MODULES, _CLOUDFLARE_MISSING)
             raise
         return await cloudflare_browser(self, self._cloudflare_cache())
 
@@ -128,18 +133,21 @@ class AsyncWorkflows(BaseClient):
 
         A page without a challenge returns ``None`` at once. A challenge page
         runs steps 2 to 9, fetching and posting what each step names, then
-        submits the final form back to the page; a JSD or precursor challenge
-        loads its script, runs step 11 and posts what it returns. Every request
-        goes through ``session``, which stays open, so the cookies Cloudflare
-        issues land in it: keep using it for the site.
+        submits the final form back to the page; when the page answers that
+        with a precursor challenge, the steps run once more on it. A JSD or
+        precursor challenge loads its script, runs step 11 and posts what it
+        returns. Every request goes through ``session``, which stays open, so
+        the cookies Cloudflare issues land in it: keep using it for the site.
 
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
         endpoint, so a run costs 7 or 8 tasks for a challenge page (step 7
-        runs only when Cloudflare asks for a click), or 1 for a JSD challenge.
-        A step answering ``Cloudflare_UA_NOT_SUPPORTED`` means the service has
-        retired the browser: the error is raised, and the next
-        :meth:`cloudflare_browser` asks step 1 for a new one. Open a session for
-        it, fetch the page again and call this again. Needs the ``cf`` extra.
+        runs only when Cloudflare asks for a click), 4 when the page embeds no
+        Turnstile, twice that for a precursor challenge, or 1 for a JSD
+        challenge. Step 2 or 11 answering ``Cloudflare_UA_NOT_SUPPORTED`` means
+        the service has retired the browser: step 1 is asked for a new one at
+        once, the error is raised, and :meth:`cloudflare_browser` returns the
+        new browser. Open a session for it, fetch the page again and call this
+        again. Needs the ``cf`` extra.
 
         Args:
             session: The lkrequest session to send every request through.
@@ -153,8 +161,7 @@ class AsyncWorkflows(BaseClient):
         Raises:
             CloudflareError: The flow cannot go on: an unusable
                 ``website_url``, a page or a step answer missing what the next
-                step needs, a page or script redirect pointing off the site, or
-                a submission Cloudflare did not accept.
+                step needs, or a submission Cloudflare did not accept.
             CloudflareBrowserRequestError: A request through ``session``
                 failed.
             ApiError: A step failed, as with ``Cloudflare_UA_NOT_SUPPORTED``.
@@ -164,7 +171,7 @@ class AsyncWorkflows(BaseClient):
         try:
             from ._cloudflare.workflow import solve_cloudflare_challenge
         except ModuleNotFoundError as error:
-            _require_cloudflare_extra(error)
+            _raise_if_extra_missing(error, _CLOUDFLARE_MODULES, _CLOUDFLARE_MISSING)
             raise
         return await solve_cloudflare_challenge(
             self, self._cloudflare_cache(), session, website_url, html
@@ -189,15 +196,12 @@ class AsyncWorkflows(BaseClient):
         Every step is a ``CloudFlareTaskProxyless`` task on the synchronous
         endpoint, so a run costs 4 tasks, or 5 when Cloudflare asks for a
         click. Steps 1 and 10 are asked once per client and their answers kept
-        for later runs. A step answering
+        for later runs. Step 4 answering
         ``Cloudflare_TURNSTILE_VERSION_NOT_SUPPORTED`` means the service has
-        retired that version: step 10 is asked again and steps 4 to 8 run once
-        more on the new one. When that one is refused too, the error is raised
-        and the next run asks step 10 first. A step answering
-        ``Cloudflare_UA_NOT_SUPPORTED``
-        is raised as it is with :meth:`solve_cloudflare_challenge`,
-        and the next :meth:`cloudflare_browser` asks step 1 for a new browser.
-        Needs the ``cf`` extra.
+        retired that version: step 10 is asked for a new one at once and the
+        error is raised; the next run loads the widget at the new version.
+        Any other error, ``Cloudflare_UA_NOT_SUPPORTED`` included, is raised
+        as it is. Needs the ``cf`` extra.
 
         Submit the token with the headers of
         :attr:`~ezcapsolver.ext.CloudflareTurnstileToken.browser`.
@@ -213,9 +217,8 @@ class AsyncWorkflows(BaseClient):
             The token, and the browser it was produced for.
 
         Raises:
-            CloudflareError: The flow cannot go on: an unusable
-                ``website_url``, or a step answer missing what the next step
-                needs.
+            CloudflareError: The flow cannot go on: a step answer missing what
+                the next step needs.
             CloudflareBrowserRequestError: A request through ``session``
                 failed.
             ApiError: A step failed, as with ``Cloudflare_UA_NOT_SUPPORTED``.
@@ -225,7 +228,7 @@ class AsyncWorkflows(BaseClient):
         try:
             from ._cloudflare.workflow import solve_cloudflare_turnstile_challenge
         except ModuleNotFoundError as error:
-            _require_cloudflare_extra(error)
+            _raise_if_extra_missing(error, _CLOUDFLARE_MODULES, _CLOUDFLARE_MISSING)
             raise
         return await solve_cloudflare_turnstile_challenge(
             self,
@@ -241,23 +244,24 @@ class AsyncWorkflows(BaseClient):
         """Return what the Cloudflare workflows asked the service for, created on first use.
 
         It lives on the client, so steps 1 and 10 are billed once per client
-        rather than once per run.
+        rather than once per run. The workflow module is already loaded: every
+        caller imports it first.
         """
         try:
             return self._cloudflare_versions
         except AttributeError:
-            from ._cloudflare.versions import CloudflareVersions
+            from ._cloudflare.workflow import CloudflareVersions
 
             self._cloudflare_versions = CloudflareVersions()
             return self._cloudflare_versions
 
 
-def _require_cloudflare_extra(error: ModuleNotFoundError) -> None:
-    """Turn a missing Cloudflare dependency into an error naming the extra.
+def _raise_if_extra_missing(
+    error: ModuleNotFoundError, modules: frozenset[str], message: str
+) -> None:
+    """Raise ``message`` as an EzCaptchaError when ``error`` is about a module of an extra.
 
     Any other missing module is left for the caller to re-raise.
     """
-    if error.name in _CLOUDFLARE_MODULES:
-        raise EzCaptchaError(
-            f"the Cloudflare workflows need lkrequest and json5; install {_CLOUDFLARE_EXTRA}"
-        ) from error
+    if error.name in modules:
+        raise EzCaptchaError(message) from error
