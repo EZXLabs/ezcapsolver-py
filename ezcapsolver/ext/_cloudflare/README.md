@@ -121,7 +121,7 @@ bug.
 | A new reference version               | Compare it with `workflow.py` section by section, in the order they share |
 | A step sends or returns another field | `CloudflareTask` in `tasks.py` or `CloudflareSolution` in `solutions.py`, then the function that runs the step |
 | A header set changes                  | The `headers` dict of that request's function, in the reference flow's order |
-| A wait or the click threshold changes | The literal in `solve_normal_challenge` or `solve_turnstile_challenge`   |
+| A wait or the click threshold changes | The literal in `solve_normal_challenge` or `solve_turnstile_challenge`, then `CloudflareStep` in `tasks.py` and both top-level READMEs |
 | Another error code needs handling     | The step that answers it, as `Cloudflare_UA_NOT_SUPPORTED` is at step 2  |
 | A page changes shape                  | `scrape_5s_first_page` or `scrawl_jsd_page`                              |
 

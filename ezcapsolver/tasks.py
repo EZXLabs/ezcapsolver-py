@@ -545,7 +545,9 @@ class CloudflareStep(IntEnum):
     #: Step 8: build the small-array payload of a challenge page, or return
     #: the token of a Turnstile challenge. Tell it whether step 7 ran with
     #: ``is_click``; a challenge page without a Turnstile sends only the
-    #: payloads of steps 2 and 3.
+    #: payloads of steps 2 and 3. On a challenge page with a Turnstile, first wait
+    #: until 3 seconds have passed since you started loading the challenge
+    #: script, or 4 seconds when step 7 ran.
     SMALL_FLOW = 8
     #: Step 9: build the final form submission of a challenge page.
     FINAL_SUBMIT = 9

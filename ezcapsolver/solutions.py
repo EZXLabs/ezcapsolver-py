@@ -175,7 +175,7 @@ class CloudflareSolution(Model):
         second_flow_url: Step 4: where the Turnstile flow payloads are posted.
         turnstile_ch: Step 4: the ``cf-chl`` header of those posts.
         token_url: Step 5: the address probed for its ``cf-chl-peek`` header.
-        status_url: Step 5: the address probed for its status code.
+        status_url: Step 5: the address probed for its ``cf-chl-request-receipt`` header.
         socket: Step 5: whether the challenge reported socket support.
         png_url: Step 5: the probe image.
         finally_url: Step 11: where the JSD submission is posted.
