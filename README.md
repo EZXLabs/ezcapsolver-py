@@ -482,6 +482,8 @@ print("token =", solved.solution.token)
 
 #### CloudFlareTaskProxyless
 
+> To run every step in one call instead, see [Whole challenges in one call](#whole-challenges).
+
 The service never visits the site here. Each step answers with what to request next, your own client sends that request, and its reply goes into a following step. Send those requests with the headers step 1 returns, from a client whose TLS fingerprint matches that browser. All steps share `CloudflareTask` and are selected by `step`, which is required:
 
 - A challenge page runs steps 2 to 9: steps 4 to 7 only when step 3 names a Turnstile page, and step 7 only when the reply to step 6's payload is at least 12 000 characters long. Step 8 sends `is_click` to say whether step 7 ran.
@@ -574,6 +576,8 @@ print("payload =", solution.payload)
 
 #### DataDomeTaskProxyless
 
+> To run every step in one call instead, see [Whole challenges in one call](#whole-challenges).
+
 The challenge after a DataDome interception runs in three steps that share one method and are selected by `step`. Step one turns the intercepted page into the challenge address, step two asks whether the service already caches the challenge script by its `hash`, and step three returns the submission in `url`, `body` and `submit_after_ms`:
 
 ```python
@@ -661,6 +665,53 @@ solution = client.sync_solve_tls_task(
 
 print(f"HTTP {solution.status}, {len(solution.body)} bytes of body")
 ```
+
+<a id="whole-challenges"></a>
+
+### Whole challenges in one call
+
+`CloudFlareTaskProxyless` and `DataDomeTaskProxyless` take several steps, with requests to the site in between. `AsyncEzCapSolverClient` has three methods that run the whole flow in one call:
+
+| Method | Use it for | Returns |
+| :-: | --- | --- |
+| `solve_cloudflare_challenge` | A Cloudflare challenge page, or a JSD or precursor page, that you fetched | The clearance cookies, or `None` when the page has no challenge |
+| `solve_cloudflare_turnstile_challenge` | A standalone Turnstile | A token |
+| `solve_data_dome_challenge` | A page behind DataDome | The `datadome` cookie, or `None` when DataDome let the request through |
+
+The requests to the site come from your own machine, not from the service, so a proxy is optional. They go through `lkrequest`, an HTTP client with Chrome's TLS fingerprint, which comes with an extra:
+
+```bash
+pip install "ezcapsolver-py[cf]"  # Cloudflare
+pip install "ezcapsolver-py[dd]"  # DataDome
+```
+
+For Cloudflare, you open the session and fetch the page:
+
+```python
+import lkrequest
+
+# The TLS fingerprint must match the Chrome version in the User-Agent the
+# service names, 157 here. The flow reads redirects itself, so keep them off.
+http = lkrequest.Client(
+    tls_profile=lkrequest.TlsProfile.chrome_157(),
+    h2_profile=lkrequest.H2Profile.chrome_157(),
+    protocol_policy=lkrequest.ProtocolPolicy.chrome_conservative(),
+)
+session = http.session(allow_redirects=False)
+
+browser = await client.cloudflare_browser()
+# `headers` are that browser's request headers; the example below lists them all.
+page = await session.get(url, headers=headers, header_order=list(headers), timeout=30)
+
+clearance = await client.solve_cloudflare_challenge(session, url, page.text())
+if clearance is not None:
+    # The session holds the cookies now, so ask for the page again.
+    page = await session.get(url, headers=headers, header_order=list(headers), timeout=30)
+```
+
+Keep using that session for the site: the cookies are tied to its IP, User-Agent and TLS fingerprint. The error code `Cloudflare_UA_NOT_SUPPORTED` means the service has retired the browser: call `cloudflare_browser()` again, open a session with the new version's fingerprint and fetch the page again. Every step is a task of its own, usually 7 or 8 for a Cloudflare challenge page, 4 or 5 for a standalone Turnstile and 3 for DataDome. These methods are new, and their API may still change.
+
+Complete programs: [`cloudflare_challenge.py`](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/cloudflare/cloudflare_challenge.py), [`cloudflare_turnstile_challenge.py`](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/cloudflare/cloudflare_turnstile_challenge.py) and [`datadome_challenge.py`](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/datadome/datadome_challenge.py).
 
 ### Task objects
 
@@ -904,7 +955,7 @@ The blocking client is equally safe to share across threads.
 
 ## 🧪 Runnable Examples
 
-[`examples/`](https://github.com/EZXLabs/ezcapsolver-py/tree/main/examples) holds one runnable file per task type, named after the wire task type, plus five about the SDK itself. The full list is in the [example index](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/README.md). Replace the `YOUR_API_KEY` placeholder in the examples with your client key, then:
+[`examples/`](https://github.com/EZXLabs/ezcapsolver-py/tree/main/examples) holds one runnable file per task type, named after the wire task type, plus three that run a [whole challenge](#whole-challenges) and five about the SDK itself. The full list is in the [example index](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/README.md). Replace the `YOUR_API_KEY` placeholder in the examples with your client key, then:
 
 ```bash
 # These two use the vendors' own demo pages and run as they are.
@@ -925,7 +976,7 @@ python examples/logging_and_errors.py       # error paths and redacted logs
 
 Examples that need a proxy read `EZCAPTCHA_PROXY`; none of them hard-code credentials.
 
-> Every run creates a real task and is billed, whether or not the worker succeeds.
+> Every run creates a real task. Only successful tasks are charged: one that fails or times out is refunded shortly afterwards.
 
 ## 🛠️ Development
 

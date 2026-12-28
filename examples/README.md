@@ -66,6 +66,8 @@ scraped from the site you are working against.
 | [`cloudflare_5s_task.py`](cloudflare/cloudflare_5s_task.py) | `CloudFlare5STask` | needs a proxy; replays the state |
 | [`cloudflare_turnstile_task.py`](cloudflare/cloudflare_turnstile_task.py) | `CloudFlareTurnstileTask` | |
 | [`cloudflare_task_proxyless.py`](cloudflare/cloudflare_task_proxyless.py) | `CloudFlareTaskProxyless` | step-by-step Turnstile, no proxy |
+| [`cloudflare_challenge.py`](cloudflare/cloudflare_challenge.py) | `CloudFlareTaskProxyless` | a whole challenge page in one call; needs the `cf` extra |
+| [`cloudflare_turnstile_challenge.py`](cloudflare/cloudflare_turnstile_challenge.py) | `CloudFlareTaskProxyless` | a whole Turnstile in one call; needs the `cf` extra |
 
 ## Akamai
 
@@ -79,6 +81,7 @@ scraped from the site you are working against.
 | Example | Task type | |
 | --- | --- | --- |
 | [`datadome_task_proxyless.py`](datadome/datadome_task_proxyless.py) | `DataDomeTaskProxyless` | three-step challenge |
+| [`datadome_challenge.py`](datadome/datadome_challenge.py) | `DataDomeTaskProxyless` | the whole challenge in one call; needs the `dd` extra |
 | [`datadome_tags_task_proxyless.py`](datadome/datadome_tags_task_proxyless.py) | `DataDomeTagsTaskProxyless` | |
 
 ## Other protection systems

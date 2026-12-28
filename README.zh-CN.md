@@ -481,6 +481,8 @@ print("token =", solved.solution.token)
 
 #### CloudFlareTaskProxyless
 
+> 不想自己逐步执行，可以[一次调用跑完整个流程](#whole-challenges)。
+
 这个任务里服务端不访问目标站点。每一步告诉你下一个要发的请求，由你自己的客户端发出，再把响应交给后面的步骤。这些请求要带上第 1 步返回的请求头，客户端的 TLS 指纹也要和那个浏览器一致。所有步骤共用 `CloudflareTask`，靠必填的 `step` 区分：
 
 - challenge 页面走第 2 到 9 步；第 3 步给出 Turnstile 页面时才走第 4 到 7 步，第 6 步载荷的响应达到 12000 个字符时才需要第 7 步，第 8 步要用 `is_click` 说明第 7 步是否跑过。
@@ -572,6 +574,8 @@ print("payload =", solution.payload)
 
 #### DataDomeTaskProxyless
 
+> 不想自己逐步执行，可以[一次调用跑完整个流程](#whole-challenges)。
+
 DataDome 拦截后的挑战分三步，三步共用同一个方法，靠 `step` 区分。第一步从被拦截页面拿到挑战地址，第二步用 `hash` 询问服务端是否已缓存挑战脚本，第三步在 `url`、`body`、`submit_after_ms` 里返回交卷信息：
 
 ```python
@@ -658,6 +662,53 @@ solution = client.sync_solve_tls_task(
 
 print(f"HTTP {solution.status}，响应体 {len(solution.body)} 字节")
 ```
+
+<a id="whole-challenges"></a>
+
+### 一次调用跑完整个流程
+
+`CloudFlareTaskProxyless` 和 `DataDomeTaskProxyless` 都要分几步走，中间还要自己向目标站点发请求。`AsyncEzCapSolverClient` 有三个方法，一次调用就能跑完整个流程：
+
+| 方法 | 适用场景 | 返回 |
+| :-: | --- | --- |
+| `solve_cloudflare_challenge` | 你取回的 Cloudflare challenge 页面，或 JSD、precursor 页面 | 放行 cookie；页面没有 challenge 时返回 `None` |
+| `solve_cloudflare_turnstile_challenge` | 独立 Turnstile | token |
+| `solve_data_dome_challenge` | 受 DataDome 保护的页面 | `datadome` cookie；DataDome 没有拦截时返回 `None` |
+
+发往目标站点的请求由你这边发出，服务端不访问站点，所以代理是可选的。这些请求走 `lkrequest`，它是带 Chrome TLS 指纹的 HTTP 客户端，通过 extra 安装：
+
+```bash
+pip install "ezcapsolver-py[cf]"  # Cloudflare
+pip install "ezcapsolver-py[dd]"  # DataDome
+```
+
+Cloudflare 需要你自己打开会话并取回页面：
+
+```python
+import lkrequest
+
+# TLS 指纹要和服务端给出的 User-Agent 里的 Chrome 版本一致，这里是 157。
+# 流程要自己读重定向，所以会话要关掉自动跟随。
+http = lkrequest.Client(
+    tls_profile=lkrequest.TlsProfile.chrome_157(),
+    h2_profile=lkrequest.H2Profile.chrome_157(),
+    protocol_policy=lkrequest.ProtocolPolicy.chrome_conservative(),
+)
+session = http.session(allow_redirects=False)
+
+browser = await client.cloudflare_browser()
+# `headers` 是这个浏览器的请求头，下面的示例里有完整列表。
+page = await session.get(url, headers=headers, header_order=list(headers), timeout=30)
+
+clearance = await client.solve_cloudflare_challenge(session, url, page.text())
+if clearance is not None:
+    # 会话里已经有 cookie 了，重新取一次页面。
+    page = await session.get(url, headers=headers, header_order=list(headers), timeout=30)
+```
+
+之后访问这个站点要继续用同一个会话：cookie 与它的 IP、User-Agent 和 TLS 指纹绑定。报错误码 `Cloudflare_UA_NOT_SUPPORTED` 说明服务端已停用这个浏览器：重新调用 `cloudflare_browser()`，用新版本的指纹打开会话，再重新取页面。每一步都是一个单独的任务，Cloudflare challenge 页面通常是 7 到 8 个，独立 Turnstile 是 4 到 5 个，DataDome 是 3 个。这几个方法是新加的，接口以后还可能调整。
+
+完整程序：[`cloudflare_challenge.py`](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/cloudflare/cloudflare_challenge.py)、[`cloudflare_turnstile_challenge.py`](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/cloudflare/cloudflare_turnstile_challenge.py) 和 [`datadome_challenge.py`](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/datadome/datadome_challenge.py)。
 
 ### 任务对象
 
@@ -899,7 +950,7 @@ async with AsyncEzCapSolverClient("YOUR_API_KEY") as client:
 
 ## 🧪 可运行示例
 
-[`examples/`](https://github.com/EZXLabs/ezcapsolver-py/tree/main/examples) 里每种任务类型一个可运行文件，文件名取自线格式的任务类型名；另有五个讲 SDK 本身。完整清单见[示例索引](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/README.zh-CN.md)。先把示例中的占位符 `YOUR_API_KEY` 替换为你的密钥，然后：
+[`examples/`](https://github.com/EZXLabs/ezcapsolver-py/tree/main/examples) 里每种任务类型一个可运行文件，文件名取自线格式的任务类型名；另有三个演示[一次调用跑完整个流程](#whole-challenges)，五个讲 SDK 本身。完整清单见[示例索引](https://github.com/EZXLabs/ezcapsolver-py/blob/main/examples/README.zh-CN.md)。先把示例中的占位符 `YOUR_API_KEY` 替换为你的密钥，然后：
 
 ```bash
 # 这两个用的是厂商自己的 demo 页面，可以直接跑通。
@@ -920,7 +971,7 @@ python examples/logging_and_errors.py       # 各类错误与脱敏日志
 
 需要代理的示例从 `EZCAPTCHA_PROXY` 读取；示例一律不硬编码凭据。
 
-> 每次运行都会创建真实任务并**计费**，worker 失败也照扣。
+> 每次运行都会创建真实任务。只有成功的任务才扣费，失败或超时的任务稍后会退款。
 
 ## 🛠️ 开发
 
