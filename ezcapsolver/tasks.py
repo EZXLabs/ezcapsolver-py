@@ -511,7 +511,8 @@ class CloudflareStep(IntEnum):
 
     Every run starts with step 1, and then:
 
-    - A challenge page runs steps 2 to 9.
+    - A challenge page runs steps 2 to 9, steps 4 to 7 only when step 3 names a
+      Turnstile page.
     - A standalone Turnstile challenge runs step 10, then steps 4 to 8.
     - A JSD or precursor page runs step 11.
 
@@ -526,6 +527,7 @@ class CloudflareStep(IntEnum):
     #: Step 2: read the challenge script and build the first flow payload.
     FIRST_SCRIPT = 2
     #: Step 3: read the reply to the first flow payload and name the Turnstile frame.
+    #: An empty ``turn_page_url`` means the page embeds none: go straight to step 8.
     FIRST_FLOW = 3
     #: Step 4: read the Turnstile page and build its first flow payload, in the
     #: challenge and the Turnstile challenge flows alike. When a standalone run
@@ -537,12 +539,13 @@ class CloudflareStep(IntEnum):
     #: Step 6: build the big-array payload from the probe results.
     BIG_ARRAY_PAYLOAD = 6
     #: Step 7: build the click payload. Run it when the reply to the big-array
-    #: payload is at least 12 000 characters long, after waiting a second, and
-    #: send the reply to its payload on to step 8 in place of the big-array one.
+    #: payload is at least 12 000 characters long, after waiting about a second,
+    #: and send the reply to its payload on to step 8 in place of the big-array one.
     CLICK_PAYLOAD = 7
     #: Step 8: build the small-array payload of a challenge page, or return
     #: the token of a Turnstile challenge. Tell it whether step 7 ran with
-    #: ``is_click``.
+    #: ``is_click``; a challenge page without a Turnstile sends only the
+    #: payloads of steps 2 and 3.
     SMALL_FLOW = 8
     #: Step 9: build the final form submission of a challenge page.
     FINAL_SUBMIT = 9
@@ -645,6 +648,11 @@ class CloudflareTask(Task[CloudflareSolution]):
     steps each one takes. Each step reads only its own fields, and the ones
     left ``None`` stay off the wire.
 
+    Post the ``encode_payload`` of steps 2, 4, 6 and 7, and of step 8 on a
+    challenge page, as the bytes its base64 stands for, with the content type
+    ``application/octet-stream``. Step 9's form and step 11's submission go as
+    text.
+
     Attributes:
         step: The step to run. Required, since each step expects its own fields.
         website_url: Address of the target page, with ``/`` as its path when it
@@ -681,10 +689,12 @@ class CloudflareTask(Task[CloudflareSolution]):
             :meth:`CloudflareTurnstileScript.from_solution`.
         turnstile_first_flow_data_payload: The ``payload`` of step 5 (step 6).
         png_base64: Base64 of the image at step 5's ``png_url`` (step 6).
+        server_timing_desc: The ``desc`` of that image's ``Server-Timing``
+            header, or an empty string when it has none (step 6).
         ok_token: The ``cf-chl-peek`` header of step 5's ``token_url``, or an
             empty string when it has none (step 6).
-        status: ``status_`` followed by the status code of step 5's
-            ``status_url`` (step 6).
+        status: The ``cf-chl-request-receipt`` header of step 5's
+            ``status_url``, or an empty string when it has none (step 6).
         turnstile_script_payload: The ``payload`` of step 4 (steps 6 and 8).
         big_array_response: Reply to posting step 6's payload (step 7).
         big_array_payload: The ``payload`` of step 6 (steps 7 and 8).
@@ -723,6 +733,7 @@ class CloudflareTask(Task[CloudflareSolution]):
     turnstile_script: CloudflareTurnstileScript | None = wire("turnstile_script", default=None)
     turnstile_first_flow_data_payload: Any = wire("turnstile_first_flow_data_payload", default=None)
     png_base64: str | None = wire("png_base64", default=None)
+    server_timing_desc: str | None = wire("server_timing_desc", default=None)
     ok_token: str | None = wire("ok_token", default=None)
     status: str | None = wire(default=None)
     turnstile_script_payload: Any = wire("turnstile_script_payload", default=None)

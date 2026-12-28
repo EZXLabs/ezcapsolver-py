@@ -1,7 +1,8 @@
-"""The DataDome challenge workflow.
+"""The entry point of the DataDome challenge workflow, which the client method calls.
 
-This is the only module that touches the network or imports ``lkrequest``; it is
-imported on first use, so ``import ezcapsolver`` works without the extra.
+This module is imported on first use, so ``import ezcapsolver`` works without
+the ``dd`` extra. The steps of the flow are listed on
+:meth:`ezcapsolver.AsyncEzCapSolverClient.solve_data_dome_challenge`.
 """
 
 from __future__ import annotations
@@ -12,13 +13,11 @@ import time
 from typing import Protocol
 from urllib.parse import urlsplit
 
-import lkrequest
-
 from ...responses import Solved
 from ...solutions import DataDomeSolution
 from ...tasks import DataDomeStep, DataDomeTask, Task
-from .._errors import BrowserRequestError, DataDomeBlockedError, DataDomeError
-from .browser import BrowserProfile, Headers
+from .._errors import DataDomeBlockedError, DataDomeError
+from .headers import BrowserProfile
 from .models import DataDomeChallenge, DataDomeCookie
 from .page import (
     encode_text,
@@ -29,12 +28,10 @@ from .page import (
     is_slider,
     script_hash,
 )
+from .session import BrowserSession, open_session
 from .verdict import Submission, read_verdict, submit_delay
 
 logger = logging.getLogger("ezcapsolver")
-
-#: Seconds each browser-side request may take.
-BROWSER_REQUEST_TIMEOUT = 30.0
 
 
 class SyncSolver(Protocol):
@@ -45,7 +42,7 @@ class SyncSolver(Protocol):
         ...
 
 
-async def solve_data_dome(
+async def solve_data_dome_challenge(
     solver: SyncSolver, challenge: DataDomeChallenge
 ) -> DataDomeCookie | None:
     """Clear the DataDome challenge in front of a page; ``None`` when there is none.
@@ -56,13 +53,14 @@ async def solve_data_dome(
     profile = BrowserProfile.create(challenge.user_agent, challenge.accept_language)
     session = open_session(profile, challenge.proxy)
     try:
-        return await _run(solver, Browser(session, profile), target_url, challenge.user_agent)
+        browser = BrowserSession(session, profile)
+        return await _run(solver, browser, target_url, challenge.user_agent)
     finally:
         session.close()
 
 
 async def _run(
-    solver: SyncSolver, browser: Browser, target_url: str, user_agent: str
+    solver: SyncSolver, browser: BrowserSession, target_url: str, user_agent: str
 ) -> DataDomeCookie | None:
     """Run the flow in an open browser session."""
     page = await browser.get(target_url, browser.profile.navigation())
@@ -81,14 +79,14 @@ async def _run(
         raise DataDomeBlockedError("the challenge page is a block page")
     loaded_at = time.monotonic()
 
-    script = await browser.challenge_script(challenge_page, challenge_url)
+    script = await _challenge_script(browser, challenge_page, challenge_url)
     answer = await _answer(solver, challenge_page, challenge_url, user_agent, script)
     submission = Submission.from_answer(answer)
     wait = max(submit_delay(answer, submission) - (time.monotonic() - loaded_at), 0.0)
     logger.debug("waiting %.3fs before submitting the datadome answer", wait)
     await asyncio.sleep(wait)
 
-    verdict = await browser.submit(submission, challenge_url)
+    verdict = await _submit(browser, submission, challenge_url)
     cookie = read_verdict(verdict, target_url)
     logger.info("datadome challenge passed, cookie=%s", cookie.name)
     return cookie
@@ -139,80 +137,28 @@ async def _script_cached(solver: SyncSolver, hash_: str) -> bool:
     return bool(answer.status)
 
 
-def open_session(profile: BrowserProfile, proxy: str | None) -> lkrequest.Session:
-    """Open the cookie-keeping session with the Chrome fingerprint of the profile."""
-    preset = getattr(lkrequest.Client, f"chrome_{profile.chrome_major}", None)
-    if preset is None:
-        raise DataDomeError(
-            f"no TLS fingerprint for Chrome {profile.chrome_major}; use 131, or 144 to 159"
-        )
-    client: lkrequest.Client = preset()
-    try:
-        return client.session(proxy=proxy)
-    except ValueError as error:
-        raise DataDomeError(f"the proxy is not usable: {error}") from error
-
-
-class Browser:
-    """Browser side of a challenge run: one session and the identity it presents."""
-
-    __slots__ = ("_session", "profile")
-
-    def __init__(self, session: lkrequest.Session, profile: BrowserProfile) -> None:
-        """Wrap an open session."""
-        self._session = session
-        self.profile = profile
-
-    async def get(self, url: str, headers: Headers) -> str:
-        """Send a GET and return the response body.
-
-        The status is not checked: DataDome answers an intercepted page with an
-        error status, and the body is what tells the cases apart.
-        """
-        try:
-            response = await self._session.get(
-                url, headers=headers, timeout=BROWSER_REQUEST_TIMEOUT
-            )
-        except lkrequest.RequestError as error:
-            raise BrowserRequestError(f"GET {url} failed: {error}") from error
-        return _body(response)
-
-    async def post(self, url: str, headers: Headers, body: str) -> str:
-        """Send a form POST and return the response body."""
-        try:
-            response = await self._session.post(
-                url, headers=headers, body=body.encode("utf-8"), timeout=BROWSER_REQUEST_TIMEOUT
-            )
-        except lkrequest.RequestError as error:
-            raise BrowserRequestError(f"POST {url} failed: {error}") from error
-        return _body(response)
-
-    async def challenge_script(self, page: str, challenge_url: str) -> str:
-        """Return the challenge script, fetched from the CDN when the page links it."""
-        src = external_script_url(page)
-        if src is None:
-            logger.debug("reading the inline datadome script")
-            script = inline_script(page)
-            if script is None:
-                raise DataDomeError("the challenge page carries no challenge script")
-            return script
-        logger.debug("fetching the external datadome script %s", src)
-        script = await self.get(src, self.profile.script(challenge_url))
-        if not script.strip():
-            raise DataDomeError("the external challenge script is empty")
+async def _challenge_script(browser: BrowserSession, page: str, challenge_url: str) -> str:
+    """Return the challenge script, fetched from the CDN when the page links it."""
+    src = external_script_url(page)
+    if src is None:
+        logger.debug("reading the inline datadome script")
+        script = inline_script(page)
+        if script is None:
+            raise DataDomeError("the challenge page carries no challenge script")
         return script
-
-    async def submit(self, submission: Submission, challenge_url: str) -> str:
-        """Hand the answer to DataDome and return its response body."""
-        headers = self.profile.submission(challenge_url, post=submission.is_post)
-        if submission.body is None:
-            return await self.get(submission.url, headers)
-        return await self.post(submission.url, headers, submission.body)
+    logger.debug("fetching the external datadome script %s", src)
+    script = await browser.get(src, browser.profile.script(challenge_url))
+    if not script.strip():
+        raise DataDomeError("the external challenge script is empty")
+    return script
 
 
-def _body(response: lkrequest.Response) -> str:
-    """Decode a response body leniently."""
-    return response.content.decode("utf-8", errors="replace")
+async def _submit(browser: BrowserSession, submission: Submission, challenge_url: str) -> str:
+    """Hand the answer to DataDome and return its response body."""
+    headers = browser.profile.submission(challenge_url, post=submission.is_post)
+    if submission.body is None:
+        return await browser.get(submission.url, headers)
+    return await browser.post(submission.url, headers, submission.body)
 
 
 def _checked_url(url: str, what: str) -> str:

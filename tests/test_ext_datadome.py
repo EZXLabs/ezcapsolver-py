@@ -25,7 +25,7 @@ from ezcapsolver.ext import (
     DataDomeError,
 )
 from ezcapsolver.ext._datadome import workflow
-from ezcapsolver.ext._datadome.browser import (
+from ezcapsolver.ext._datadome.headers import (
     CHALLENGE_ORIGIN,
     FORM_CONTENT_TYPE,
     BrowserProfile,
@@ -467,7 +467,10 @@ async def test_a_failed_browser_request_is_wrapped(monkeypatch):
 
 
 async def test_a_missing_extra_names_what_to_install(monkeypatch):
-    monkeypatch.delitem(sys.modules, "ezcapsolver.ext._datadome.workflow")
+    # Reload every module of the package but the models, which `import ezcapsolver` loads.
+    for module in [name for name in sys.modules if name.startswith("ezcapsolver.ext._datadome.")]:
+        if not module.endswith(".models"):
+            monkeypatch.delitem(sys.modules, module)
     monkeypatch.setitem(sys.modules, "lkrequest", None)
     async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
         with pytest.raises(EzCaptchaError, match=r"ezcapsolver-py\[dd\]"):

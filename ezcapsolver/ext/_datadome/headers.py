@@ -1,4 +1,4 @@
-"""The browser a challenge run presents itself as.
+"""The browser a challenge run presents itself as, and the headers of every request.
 
 DataDome compares what each request claims against how it is sent, so every
 header set here mirrors what Chrome sends for that kind of request, and the TLS

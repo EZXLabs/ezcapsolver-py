@@ -36,8 +36,7 @@ class CloudflareError(EzCaptchaError):
     """A Cloudflare workflow could not be completed.
 
     The message names what failed: an unusable address, a page or a step answer
-    missing what the next step needs, a page or script redirect pointing off the
-    site, or a submission Cloudflare did not accept.
+    missing what the next step needs, or a submission Cloudflare did not accept.
     """
 
 
@@ -45,5 +44,6 @@ class CloudflareBrowserRequestError(EzCaptchaError):
     """A request of a Cloudflare workflow to the protected site or to Cloudflare failed.
 
     These requests go through the caller's session, not to the EzCaptchaSolver
-    API. The transport failure is chained as ``__cause__``.
+    API. The transport failure is chained as ``__cause__``; a response with the
+    status 0, which reports a failed proxy, has none.
     """

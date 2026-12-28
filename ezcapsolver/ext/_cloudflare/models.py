@@ -39,8 +39,9 @@ class CloudflareClearance:
             them; the session keeps them too. When a name appears more than
             once, the first one is kept.
         body: Body of the response to the final submission of a challenge
-            page. Empty for a JSD challenge, and when that submission
-            answered with a redirect.
+            page; when that submission answered with a redirect, the response
+            headers as a JSON object instead, ``location`` among them. Empty
+            for a JSD challenge.
         browser: The browser the run presented itself as. The cookies are tied
             to it: send these headers, with a matching TLS fingerprint and from
             the same IP, on every request that carries them.

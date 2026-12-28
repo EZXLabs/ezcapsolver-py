@@ -1,9 +1,10 @@
 """The Cloudflare challenge and Turnstile challenge workflows.
 
-``workflow`` drives both flows through the network and is imported on first
-use. The other modules hold everything that only reads or builds text — page
-addresses, the challenge page and the script literals in it, and the headers of
-every browser-side request — so each one can be tested without a server.
+The client methods call the entry points in ``workflow``, which is imported on
+first use: it needs the ``cf`` extra, which ``import ezcapsolver`` must not.
+That is why the public models live apart, in ``models``. ``README.md`` in this
+directory describes the flows and how to keep them in step with the reference
+flow.
 """
 
 from .models import CloudflareBrowser, CloudflareClearance, CloudflareTurnstileToken
