@@ -976,7 +976,7 @@ python examples/logging_and_errors.py       # error paths and redacted logs
 
 Examples that need a proxy read `EZCAPTCHA_PROXY`; none of them hard-code credentials.
 
-> Every run creates a real task and is billed, whether or not the worker succeeds.
+> Every run creates a real task. Only successful tasks are charged: one that fails or times out is refunded shortly afterwards.
 
 ## 🛠️ Development
 
