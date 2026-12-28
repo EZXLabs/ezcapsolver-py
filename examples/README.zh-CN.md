@@ -62,6 +62,8 @@ python examples/recaptcha_v2/recaptcha_v2_task_proxyless.py
 | [`cloudflare_5s_task.py`](cloudflare/cloudflare_5s_task.py) | `CloudFlare5STask` | 必须带代理；含状态重放 |
 | [`cloudflare_turnstile_task.py`](cloudflare/cloudflare_turnstile_task.py) | `CloudFlareTurnstileTask` | |
 | [`cloudflare_task_proxyless.py`](cloudflare/cloudflare_task_proxyless.py) | `CloudFlareTaskProxyless` | 分步跑 Turnstile，无代理 |
+| [`cloudflare_challenge.py`](cloudflare/cloudflare_challenge.py) | `CloudFlareTaskProxyless` | 一次调用跑完 challenge 页面；需要 `cf` extra |
+| [`cloudflare_turnstile_challenge.py`](cloudflare/cloudflare_turnstile_challenge.py) | `CloudFlareTaskProxyless` | 一次调用跑完 Turnstile；需要 `cf` extra |
 
 ## Akamai
 
@@ -75,6 +77,7 @@ python examples/recaptcha_v2/recaptcha_v2_task_proxyless.py
 | 示例 | 任务类型 | |
 | --- | --- | --- |
 | [`datadome_task_proxyless.py`](datadome/datadome_task_proxyless.py) | `DataDomeTaskProxyless` | 三步挑战 |
+| [`datadome_challenge.py`](datadome/datadome_challenge.py) | `DataDomeTaskProxyless` | 一次调用跑完整个挑战；需要 `dd` extra |
 | [`datadome_tags_task_proxyless.py`](datadome/datadome_tags_task_proxyless.py) | `DataDomeTagsTaskProxyless` | |
 
 ## 其他防护系统
