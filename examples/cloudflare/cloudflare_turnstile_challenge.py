@@ -14,11 +14,18 @@ Docs: https://docs.ezxlabs.com/docs/captcha/api
 """
 
 import asyncio
+import logging
 import os
 
 import lkrequest
 
 from ezcapsolver import AsyncEzCapSolverClient
+
+# Show the SDK's logs, down to every step of the flow. DEBUG is scoped to this SDK:
+# set globally, it would add the HTTP stack's own debug output. Swap it for
+# ezcapsolver.TRACE to add request and response bodies.
+logging.basicConfig(level=logging.INFO)
+logging.getLogger("ezcapsolver").setLevel(logging.DEBUG)
 
 
 async def main() -> None:
