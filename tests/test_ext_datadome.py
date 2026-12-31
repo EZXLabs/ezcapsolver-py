@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import sys
+import traceback
 from typing import Any
 
 import httpx
@@ -39,6 +40,7 @@ from ezcapsolver.ext._datadome.page import (
     script_hash,
     strip_banner,
 )
+from ezcapsolver.ext._datadome.session import open_session
 from ezcapsolver.ext._datadome.verdict import (
     DEFAULT_GET_DELAY,
     Submission,
@@ -438,6 +440,43 @@ async def test_unusable_inputs_fail_before_any_request(respx_mock):
             with pytest.raises(DataDomeError):
                 await client.solve_data_dome_challenge(bad)
     assert sent == []
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        # lkrequest rejects this one, and quotes the whole URL in its exception.
+        "http://someuser:hunter2@proxy.example.com:badport",
+        # It would take these, with someuser for the host and 12345 for the port.
+        "http://someuser:12345/x@proxy.example.com:8080",
+        "http://someuser:12345?x@proxy.example.com:8080",
+        "http://someuser:12345#x@proxy.example.com:8080",
+        "http://someuser:12345\\x@proxy.example.com:8080",
+        "socks5://someuser:12345/x@proxy.example.com:1080",
+    ],
+)
+async def test_an_unusable_proxy_stays_out_of_the_traceback(proxy):
+    async with AsyncEzCapSolverClient(CLIENT_KEY) as client:
+        with pytest.raises(DataDomeError, match="the proxy is not usable") as excinfo:
+            await client.solve_data_dome_challenge(challenge(proxy=proxy))
+    rendered = "".join(traceback.format_exception(excinfo.value))
+    for secret in ("someuser", "hunter2", "12345"):
+        assert secret not in rendered
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        None,
+        "http://someuser:hunter2@127.0.0.1:8080/",
+        "http://someuser:p%2Fw%23@127.0.0.1:8080",
+        # Only an http URL reads a backslash as a slash.
+        "socks5://someuser:hun\\ter2@127.0.0.1:1080",
+    ],
+)
+def test_a_usable_proxy_opens_a_session(proxy):
+    # Opening the session connects to nothing.
+    open_session(BrowserProfile.create(USER_AGENT, "en"), proxy).close()
 
 
 async def test_a_challenge_url_that_does_not_parse_ends_the_run(respx_mock, browser):

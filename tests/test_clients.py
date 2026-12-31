@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import traceback
 
 import httpx
 import pytest
@@ -450,6 +451,18 @@ class TestTheSdkOwnsTheTaskType:
         assert self._sent_type(route) == "ReCaptchaV2TaskProxyless"
 
 
+#: Unusable proxies whose password httpx puts into the exception it raises.
+PROXIES_HTTPX_QUOTES = [
+    "someuser:hunter2@proxy.example.com:8080",
+    "192.0.2.10:8080:someuser:hunter2",
+    "http://proxy.example.com:8080:someuser:hunter2",
+    "socks5://proxy.example.com:1080:someuser:hunter2",
+    "http://someuser:hunter2/x@proxy.example.com:8080",
+    "http://someuser:hunter2#x@proxy.example.com:8080",
+    "http://someuser:hunter2?x@proxy.example.com:8080",
+]
+
+
 class TestInvalidConfiguration:
     """A bad value from the caller surfaces as an SDK error, not an httpx one.
 
@@ -476,6 +489,20 @@ class TestInvalidConfiguration:
     async def test_an_unusable_proxy_is_a_config_error_for_the_async_client(self, proxy):
         with pytest.raises(EzCaptchaError, match="invalid client configuration"):
             AsyncEzCapSolverClient(CLIENT_KEY, proxy=proxy)
+
+    # The traceback is checked rather than the message alone: it also prints the
+    # exceptions chained to this one.
+    @pytest.mark.parametrize("proxy", PROXIES_HTTPX_QUOTES)
+    def test_an_unusable_proxy_stays_out_of_the_traceback(self, proxy):
+        with pytest.raises(EzCaptchaError, match="invalid SDK proxy") as excinfo:
+            EzCapSolverClient(CLIENT_KEY, proxy=proxy)
+        assert "hunter2" not in "".join(traceback.format_exception(excinfo.value))
+
+    @pytest.mark.parametrize("proxy", PROXIES_HTTPX_QUOTES)
+    async def test_an_unusable_proxy_stays_out_of_the_async_traceback(self, proxy):
+        with pytest.raises(EzCaptchaError, match="invalid SDK proxy") as excinfo:
+            AsyncEzCapSolverClient(CLIENT_KEY, proxy=proxy)
+        assert "hunter2" not in "".join(traceback.format_exception(excinfo.value))
 
 
 class TestFailurePaths:

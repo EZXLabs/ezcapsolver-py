@@ -12,7 +12,14 @@ import httpx
 from . import _http
 from ._shortcuts import SolveShortcuts
 from .config import ClientConfig, PollingConfig
-from .errors import ApiError, EzCaptchaError, PollingExhaustedError, TransportError, _config_error
+from .errors import (
+    _PROXY_HINT,
+    ApiError,
+    EzCaptchaError,
+    PollingExhaustedError,
+    TransportError,
+    _config_error,
+)
 from .responses import Solved, TaskResult
 from .tasks import Task
 
@@ -100,10 +107,11 @@ class EzCapSolverClient(SolveShortcuts):
                     headers={"User-Agent": self._config.user_agent},
                     proxy=self._config.proxy,
                 )
-            except (httpx.InvalidURL, TypeError, ValueError) as exc:
+            except (httpx.InvalidURL, TypeError, ValueError):
                 # httpx expresses one thing through several exceptions here: the
-                # proxy address is unusable.
-                raise _config_error(f"invalid SDK proxy: {exc}") from exc
+                # proxy address is unusable. Their text can hold its password, so
+                # it goes neither into the message nor into the traceback.
+                raise _config_error(f"invalid SDK proxy; {_PROXY_HINT}") from None
 
     # -- Lifecycle --------------------------------------------------------
 
