@@ -5,8 +5,11 @@ This is the only module of the package that imports ``lkrequest`` at run time.
 
 from __future__ import annotations
 
+import re
+
 import lkrequest
 
+from ...errors import _PROXY_HINT
 from .._errors import BrowserRequestError, DataDomeError
 from .headers import BrowserProfile, Headers
 
@@ -21,11 +24,29 @@ def open_session(profile: BrowserProfile, proxy: str | None) -> lkrequest.Sessio
         raise DataDomeError(
             f"no TLS fingerprint for Chrome {profile.chrome_major}; use 131, or 144 to 159"
         )
+    if proxy is not None and _credentials_cut_short(proxy):
+        raise DataDomeError(f"the proxy is not usable; {_PROXY_HINT}")
     client: lkrequest.Client = preset()
     try:
         return client.session(proxy=proxy)
-    except ValueError as error:
-        raise DataDomeError(f"the proxy is not usable: {error}") from error
+    except ValueError:
+        # The lkrequest message quotes the whole proxy URL, password included, so it goes
+        # neither into the message nor into the traceback.
+        raise DataDomeError(f"the proxy is not usable; {_PROXY_HINT}") from None
+
+
+def _credentials_cut_short(proxy: str) -> bool:
+    """Tell whether an unescaped character in the credentials ended the host part early.
+
+    lkrequest then takes the username for the host and the digits the password starts
+    with for the port, and names both when the connection fails.
+    """
+    scheme, _, rest = proxy.partition(":")
+    if scheme.lower() in ("http", "https"):
+        rest = rest.replace("\\", "/")  # lkrequest reads a \ in an http URL as a /.
+    # The host part ends at the first /, ? or #. An @ after that is the one that should
+    # have ended the credentials.
+    return re.search(r"[/?#].*@", rest.lstrip("/"), re.DOTALL) is not None
 
 
 class BrowserSession:
