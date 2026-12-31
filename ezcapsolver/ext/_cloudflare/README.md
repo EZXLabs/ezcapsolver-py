@@ -29,10 +29,10 @@ names and in the same order, so the two can be read side by side:
   request sends), then the entry point `cloudflare_browser` and the helpers
   that keep and renew the answers of steps 1 and 10.
 - Then come the reference methods, from `get_support_ua_version` to
-  `solve_turnstile_challenge`, with `required()` and `page_error()` after
-  `post_to_ez`. The entry point `solve_cloudflare_turnstile_challenge` is
-  `solve_turnstile`, and `gen_turnstile_random_value` is
-  `GenTurnstileRandomValue`.
+  `solve_turnstile_challenge`, with `required()`, `page_error()` and
+  `is_site_path()` after `post_to_ez`. The entry point
+  `solve_cloudflare_turnstile_challenge` is `solve_turnstile`, and
+  `gen_turnstile_random_value` is `GenTurnstileRandomValue`.
 
 `models.py` holds the public results: `CloudflareBrowser`,
 `CloudflareClearance` and `CloudflareTurnstileToken`. It stays apart because
@@ -111,6 +111,14 @@ bug.
   fails the step. The reference flow posts with `verify=False` and only treats
   `errorId` 1 as a failure.
 - `get_iframe_token` is not ported: the reference flow never calls it.
+- Requests stay on the page's site. The script address and the history path a
+  challenge page names must be paths on the site (`is_site_path()`), and the
+  `main.js` redirect of a JSD page is followed only when it leads to the
+  page's own `scheme://netloc`; anything else fails the run before the request
+  is sent. The reference flow appends the script address to the site as text
+  and follows the redirect anywhere, so a hostile page can aim the caller's
+  session at another host, an internal one included, and the reply goes on to
+  step 2 or 11. Keep these checks when you follow a new reference version.
 - Error messages are the SDK's own. Task fields go out in `CloudflareTask`
   order, which JSON ignores.
 
@@ -147,8 +155,9 @@ Keep to these rules:
 
 The workflows have no unit tests: they follow the reference flow, which changes
 often, and tests of its headers, steps and waits would fail with every new
-version. `tests/test_ext_cloudflare.py` only checks that a client without the
-`cf` extra is told to install it.
+version. `tests/test_ext_cloudflare.py` only checks what the SDK adds: that a
+client without the `cf` extra is told to install it, and that requests stay on
+the page's site.
 
 CI still runs ruff and mypy (strict) on this directory, so a change must pass
 them:

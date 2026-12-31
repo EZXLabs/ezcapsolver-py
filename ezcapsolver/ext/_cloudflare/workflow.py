@@ -13,6 +13,9 @@ where the reference flow sets up its instance, after the dataclasses:
   a client; the reference flow asks for both when it is built.
 - :func:`post_to_ez` runs a step through the client, and :func:`required`
   checks that its answer holds a field the next step needs.
+- :func:`is_site_path` keeps the addresses a challenge page names on the
+  page's site, and :func:`scrawl_jsd_page` follows its redirect only within
+  the site; the reference flow requests them wherever they point.
 
 The client methods import this module on first use: it needs the ``cf`` extra,
 and ``import ezcapsolver`` must work without it. ``README.md`` in this
@@ -520,6 +523,23 @@ def page_error(detail: str) -> CloudflareError:
     return CloudflareError(f"challenge page: {detail}")
 
 
+def is_site_path(address: str) -> bool:
+    r"""Whether an address a challenge page names is a path on the page's own site.
+
+    The flow appends both addresses to the site as text, so each must start with
+    a single ``/``. Anything else moves the address off the site: ``@host`` turns
+    the site into userinfo, ``.suffix`` or ``suffix`` extends its host, and
+    ``:port`` changes its port. A leading ``//`` or ``/\`` would name another
+    host to any URL resolver, such as a browser's, and so would one hidden
+    behind a tab or a newline, which URL parsers drop.
+    """
+    return (
+        address.startswith("/")
+        and not address.startswith(("//", "/\\"))
+        and not any(character in address for character in "\t\n\r")
+    )
+
+
 def scrape_5s_first_page(html: str, domain_full: str) -> CloudflareMainBody:
     """Read a challenge page into the ``main_body`` the steps take (``scrape_5s_first_page``).
 
@@ -557,7 +577,8 @@ def scrape_5s_first_page(html: str, domain_full: str) -> CloudflareMainBody:
 
         The search starts at ``options_end`` inside the whole script rather than
         in a slice, so a word boundary there still sees the text before it.
-        ``what`` names the address in the error.
+        ``what`` names the address in the error. The address must be a path on
+        the page's own site; see :func:`is_site_path`.
         """
         address_match = pattern.search(script, options_end)
         if address_match is None:
@@ -568,6 +589,8 @@ def scrape_5s_first_page(html: str, domain_full: str) -> CloudflareMainBody:
             raise page_error(f"{what} cannot be read: {failure}") from None
         if address_error or not isinstance(address, str) or not address:
             raise page_error(f"{what} is empty or not a string")
+        if not is_site_path(address):
+            raise page_error(f"{what} is not a path on the site")
         return address
 
     script_url = read_address(_SCRIPT_URL, "challenge script address")
@@ -615,8 +638,8 @@ async def scrawl_jsd_page(
 
     The parameters are read by fixed markers rather than a parser, as the
     reference flow does, so the same pages pass and fail. ``main.js`` answers
-    with a redirect to the script itself, which is followed. ``domain`` is the
-    page's ``scheme://netloc``.
+    with a redirect to the script itself, which is followed when it stays on
+    the page's site. ``domain`` is the page's ``scheme://netloc``.
     """
     _, params_marker, params_source = page_html.partition("window.__CF$cv$params={")
     params_object, object_end, _ = params_source.partition("}")
@@ -681,6 +704,13 @@ async def scrawl_jsd_page(
         raise CloudflareError(
             f"the {script_kind} script redirect {location!r} is not a valid URL: {error}"
         ) from None
+    # Follow only a redirect that stays on the page's site: one anywhere else
+    # could aim the session at any host, internal ones included, and hand what
+    # answers to step 11. Comparing text needs no second URL parser to agree
+    # with lkrequest's: whatever authority a parser reads, it ends no later
+    # than the slash after domain, which both addresses share.
+    if not redirect_url.startswith(f"{domain}/"):
+        raise CloudflareError(f"the {script_kind} script redirects off the site's origin")
     redirected_response = await get_script_response(redirect_url)
     script_text = base64.b64encode(redirected_response.text().encode("utf-8")).decode("ascii")
     return CloudflareJsdPage(
