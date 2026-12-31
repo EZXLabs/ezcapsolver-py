@@ -7,7 +7,7 @@ including model parsing. A bare ``ValueError``, ``KeyError`` or built-in
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 __all__ = [
     "ApiError",
@@ -39,6 +39,14 @@ class EzCaptchaError(Exception):
     message, an invalid client configuration being the one case today. Anything
     a caller would react to programmatically gets a subclass of its own.
     """
+
+
+#: What a usable proxy looks like. An error about a bad one gives this instead of the
+#: reason: the libraries below quote the proxy in theirs, and with it the password.
+_PROXY_HINT: Final = (
+    "use protocol://username:password@host:port and percent-encode special characters "
+    "in the credentials"
+)
 
 
 def _config_error(detail: str) -> EzCaptchaError:
